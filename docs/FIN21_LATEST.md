@@ -92,3 +92,55 @@ Targets (not measured): full build <=600 seconds, later daily valuation
 refresh <=60 seconds. Daily incremental financial/market split and validated
 snapshot cache are not included in P1. No publication, deletion, or website
 write. Do not use performance results as PIT certification.
+
+
+## FIN21-H website reconciliation (read-only review)
+
+The production company overview reader in `lib/data.ts` selects the latest
+market row per code, and independently selects the latest consolidated
+income/cashflow report per kind with disclosure no later than the current
+Shanghai date. FIN21 instead uses a unified latest observed period and an
+explicit committed market day. Date mismatches are not value mismatches.
+
+First obtain the CSV from an authorized **read-only** PostgreSQL connection.
+Record the production revision, database identity (non-secret), export time
+and export SHA-256 in the acceptance log. Do not store connection credentials
+in the repository or report. The SQL uses a repeatable-read read-only
+transaction, statement/lock timeouts, and suppresses tied latest values.
+It reads the website tables without changing production.
+
+```bash
+umask 077
+# Set the authorized connection via the environment / existing credential mechanism.
+psql -X -q -v ON_ERROR_STOP=1 -f scripts/fin21_website_export.sql > website.csv
+sha256sum website.csv
+```
+
+Only use a successfully completed export; a partial CSV from an aborted psql
+run is not acceptable. Pin the verified FIN21 output manifest and CSV:
+
+```bash
+/opt/ashare-research-runtime/bin/python scripts/fin21_website_reconcile.py \
+  --root "$FIN21_ROOT" --approve "$FIN21_SHA" \
+  --website website.csv --website-sha "$WEBSITE_SHA" \
+  --output "$NEW_REVIEW_DIRECTORY"
+```
+
+Compare the union of observed mainboard codes, eight fields per code:
+cumulative revenue, parent profit, net profit, operating cash flow; close,
+market cap in CNY, provider PB and provider PE TTM. Do not compare independent
+FIN21 cap-based PB/PE with provider ratios. This is not a comparison of
+screening strategy results, the full balance sheet, or a historical universe.
+Only conventional decimal numeric strings are exported; invalid/nonfinite
+provider values are unavailable. Different dates, absent codes/observations,
+ambiguous latest records, both-null, one-null and same-date numerical
+differences are distinct statuses. Same-date comparison uses absolute review
+thresholds of CNY 0.01 for amount fields and 1e-8 for prices/ratios; these are
+not accounting materiality decisions. Review same-date discrepancies against
+original payloads, formula/status and version lineage.
+
+The report and row-level CSV are staged locally with source hashes. The report
+explicitly does not certify live website parity, PIT, or publication.
+Synthetic tests cover the comparator; actual SQL/export, database permissions,
+coverage, tie cases and same-date value discrepancies require separate VPS
+acceptance. Do not use the report as authority to update or delete website data.
