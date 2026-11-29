@@ -1,4 +1,6 @@
 import contextlib
+import csv
+from decimal import Decimal
 from contextlib import closing
 from datetime import date
 import importlib.util
@@ -14,6 +16,7 @@ from scripts import fin19_quality as q
 from scripts import fin20_archive as a
 from scripts import fin21_latest as latest
 from scripts import fin21_acceptance as acceptance
+from scripts import fin21_website_reconcile as website
 import test_fin19_standardize as fixture
 
 
@@ -90,6 +93,26 @@ class LatestTests(unittest.TestCase):
             self.assertTrue((diag/"exceptions.csv").is_file())
             self.assertTrue((diag/"metric_exceptions.csv").is_file())
             self.assertTrue((diag/"accounting_checks.parquet").is_file())
+            export=root/"website.csv"
+            with export.open("w",newline="",encoding="utf-8") as stream:
+                writer=csv.writer(stream)
+                writer.writerow(website.HEADER)
+                for field,(_,_,scope,_) in website.FIELDS.items():
+                    if scope=="financial":
+                        writer.writerow(("000001.SZ",field,"2026-03-31","",1))
+                    else:
+                        writer.writerow(("000001.SZ",field,"2026-11-27",
+                            {"close_cny":"10","market_cap_cny":"100","provider_pb":"2",
+                             "provider_pe_ttm":"5"}[field],1))
+            report=website.reconcile(out,s.digest(out/"manifest.json"),export,
+                                     s.digest(export),root/"website-review")
+            self.assertEqual(report["status_counts"],{"fin21_only_code":8,
+                              "match":4,"report_period_difference":4})
+            self.assertEqual(report["rows"],16)
+            self.assertFalse(report["website_live_parity_certified"])
+            with self.assertRaises(ValueError):
+                website.reconcile(out,s.digest(out/"manifest.json"),export,
+                                  "0"*64,root/"bad-website")
             with self.assertRaises(ValueError):
                 acceptance.compare(reference,out,"0"*64,s.digest(out/"manifest.json"))
             with self.assertRaises(ValueError):
@@ -101,6 +124,36 @@ class LatestTests(unittest.TestCase):
             marker.write_text("{}")
             with self.assertRaises((ValueError,FileNotFoundError)):
                 latest.build(snap,raw,approve,root/"bad")
+
+    def test_website_difference_classifications(self):
+        d="2026-11-27"
+        f=(d,Decimal("10"))
+        for w,expected in [
+            ((d,Decimal("10.000000001"),1),"match"),
+            ((d,Decimal("10.01"),1),"value_difference"),
+            ((d,None,1),"website_value_missing"),
+            ((d,None,2),"website_ambiguous_latest"),
+            ((None,None,0),"website_observation_missing"),
+            (("2026-11-26",Decimal("10"),1),"market_date_difference"),
+            (None,"fin21_only_code")]:
+            self.assertEqual(website.classify(f,w,"close_cny")[0],expected)
+        self.assertEqual(website.classify((d,None),(d,None,1),"close_cny")[0],"both_missing")
+        self.assertEqual(website.classify(None,(d,None,1),"close_cny")[0],"website_only_code")
+        with self.assertRaises(ValueError):
+            website.number("NaN")
+
+    def test_website_export_rejects_duplicate_and_incomplete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"web.csv"
+            for duplicate in (False,True):
+                with p.open("w",newline="") as stream:
+                    w=csv.writer(stream)
+                    w.writerow(website.HEADER)
+                    w.writerow(("000001.SZ","close_cny","2026-11-27","10",1))
+                    if duplicate:
+                        w.writerow(("000001.SZ","close_cny","2026-11-27","10",1))
+                with self.assertRaises(ValueError):
+                    website.read_website(p)
 
     def test_latest_period_no_fallback_and_type_conflict(self):
         with closing(a.connection()) as con:
