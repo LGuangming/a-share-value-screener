@@ -54,3 +54,41 @@ APPROVE=bbac0c9b8963ade0f935a95123b54963abc2210214b536464a94cfb1baf50cd7
 Inspect manifest statistics, output hashes, selected market date, report period
 distribution, missing market rows, metric coverage, and quality exceptions.
 No automatic archive publication or live-site data change.
+
+
+## FIN21-P1 performance acceptance
+
+Real baseline revision fe2e2df, snapshot bbac0c9b8963ade0, market 2026-11-27:
+3,431 codes, seven output files (7 MiB), 4:11:18 wall time, 429548 KiB peak RSS.
+The baseline manifest hash is
+0bffd2aa27b0ccf4b030f57c6fc08b067143619e250669c9590f5f2024f264e3.
+The prior run did not instrument individual SQL statements, so a confirmed
+root cause or speedup cannot be inferred from wall time alone.
+
+P1 changes tuple equality joins into explicit equi-joins, materializes latest
+history subsets and expands selected statement version IDs before joining the
+large raw payload relation. Financial formulas, columns, code scope, missing
+values and output grain are unchanged. FIN20 full logical verification and
+source rehash remain mandatory; memory cap and single thread remain unchanged.
+FIN21_PHASE messages report wall-clock seconds; phase_seconds in the new
+manifest records the timings. Reference mode is for tests only.
+
+Build into a NEW directory with --market-day 2026-11-27 and the identical
+approved FIN20 snapshot. Compare both verified manifests, source/market
+identity, statistics, exact schema and full bidirectional EXCEPT ALL for
+all seven outputs using scripts/fin21_acceptance.py compare. Any mismatch
+blocks acceptance; do not overwrite the real baseline. CI uses a synthetic
+reference and optimized comparison, not a VPS performance claim.
+
+scripts/fin21_acceptance.py diagnose --root OUTPUT --approve OUTPUT_SHA
+--output NEW_DIRECTORY emits an exception worklist, metric-level non-ok
+statuses and accounting check details. It never declares missing prices
+to be missing data, nor infers delisting, ST or suspension. Calendar-quarter
+comparison is a review benchmark, not a filing deadline. The diagnostic
+accounting table retains all checks for flagged codes, not just failures.
+Listing/security evidence reconciliation remains separate.
+
+Targets (not measured): full build <=600 seconds, later daily valuation
+refresh <=60 seconds. Daily incremental financial/market split and validated
+snapshot cache are not included in P1. No publication, deletion, or website
+write. Do not use performance results as PIT certification.
