@@ -9,6 +9,7 @@ from contextlib import closing
 import json
 from pathlib import Path
 import tempfile
+import time
 import re
 
 try:
@@ -138,8 +139,16 @@ def select_latest(con,asof):
         FROM universe u LEFT JOIN latest_types t USING(code)""",[cutoff,CODE_PATTERN,CODE_PATTERN,CODE_PATTERN])
 
 
-def build_views(con,asof,selected):
+def build_views(con,asof,selected,*,optimized=True,timings=None):
+    def mark(name,started):
+        elapsed=round(time.perf_counter()-started,3)
+        if timings is not None:
+            timings[name]=elapsed
+        print('FIN21_PHASE',name,elapsed,flush=True)
+    started=time.perf_counter()
     select_latest(con,asof)
+    mark('latest_period_selection',started)
+    started=time.perf_counter()
     con.execute("""CREATE TEMP TABLE financial_statements AS
         SELECT l.code,l.period,l.comp_type,x.api,l.selection_status,
           CASE WHEN l.selection_status!='latest_observed_period' THEN l.selection_status
@@ -151,16 +160,34 @@ def build_views(con,asof,selected):
         LEFT JOIN field_groups g ON s.group_id=g.id""")
     # Preserve actual version rows, never synthesize a complete report from
     # different source versions. Unknown-type groups remain diagnostic only.
-    con.execute("""CREATE TEMP TABLE statement_versions AS
-        SELECT s.code,s.period,s.comp_type,s.api,s.statement_status,s.group_id,
-               v.id version_id,v.row_hash,v.report_type,v.end_type,v.candidate_date,v.payload,v.flags
-        FROM financial_statements s CROSS JOIN LATERAL json_each(s.version_ids) j
-        JOIN versions v ON v.id=CAST(j.value AS BIGINT)
-        WHERE (v.code,v.period,v.comp_type,v.api)=(s.code,s.period,s.comp_type,s.api)
-          AND v.report_type='1' AND v.end_type=s.end_type AND v.candidate_date=s.candidate_date""")
+    mark('financial_statements',started)
+    started=time.perf_counter()
+    if optimized:
+        # Materialize the small expanded ID relation BEFORE scanning the large
+        # version payloads. Avoid a correlated lateral join against all versions.
+        con.execute("""CREATE TEMP TABLE selected_version_ids AS
+            SELECT s.code,s.period,s.comp_type,s.api,s.statement_status,s.group_id,
+                   s.end_type,s.candidate_date,CAST(j.value AS BIGINT) version_id
+            FROM financial_statements s CROSS JOIN LATERAL json_each(s.version_ids) j""")
+        con.execute("""CREATE TEMP TABLE statement_versions AS
+            SELECT s.code,s.period,s.comp_type,s.api,s.statement_status,s.group_id,
+                   v.id version_id,v.row_hash,v.report_type,v.end_type,v.candidate_date,v.payload,v.flags
+            FROM versions v JOIN selected_version_ids s ON v.id=s.version_id
+            WHERE v.code=s.code AND v.period=s.period AND v.comp_type=s.comp_type AND v.api=s.api
+              AND v.report_type='1' AND v.end_type=s.end_type AND v.candidate_date=s.candidate_date""")
+    else:
+        con.execute("""CREATE TEMP TABLE statement_versions AS
+            SELECT s.code,s.period,s.comp_type,s.api,s.statement_status,s.group_id,
+                   v.id version_id,v.row_hash,v.report_type,v.end_type,v.candidate_date,v.payload,v.flags
+            FROM financial_statements s CROSS JOIN LATERAL json_each(s.version_ids) j
+            JOIN versions v ON v.id=CAST(j.value AS BIGINT)
+            WHERE (v.code,v.period,v.comp_type,v.api)=(s.code,s.period,s.comp_type,s.api)
+              AND v.report_type='1' AND v.end_type=s.end_type AND v.candidate_date=s.candidate_date""")
     expected=con.execute("SELECT coalesce(sum(json_array_length(version_ids)),0) FROM financial_statements").fetchone()[0]
     if con.execute("SELECT count(*) FROM statement_versions").fetchone()[0]!=expected:
         raise ValueError("statement version lineage mismatch")
+    mark("statement_versions",started)
+    started=time.perf_counter()
     con.execute("""CREATE TEMP TABLE financial_metric_detail AS
         SELECT l.code,l.period,l.comp_type,x.metric,
             CASE WHEN m.status='ok' THEN m."value" END AS "value",m.unit,
@@ -170,12 +197,16 @@ def build_views(con,asof,selected):
         FROM latest l CROSS JOIN (SELECT unnest(?::VARCHAR[]) metric) x
         LEFT JOIN metrics m ON l.selection_status='latest_observed_period'
           AND (l.code,l.period,l.comp_type,x.metric)=(m.code,m.period,m.comp_type,m.metric)""",[list(METRICS)])
+    mark("financial_metric_detail",started)
+    started=time.perf_counter()
     fields=[]
     for metric in METRICS:
         fields += [f"max(d.\"value\") FILTER(WHERE d.metric='{metric}') AS {metric}",
                    f"max(d.status) FILTER(WHERE d.metric='{metric}') AS {metric}_status"]
     con.execute("CREATE TEMP TABLE financial_metrics AS SELECT l.*,"+",".join(fields)+
         " FROM latest l JOIN financial_metric_detail d USING(code) GROUP BY ALL")
+    mark("financial_metrics",started)
+    started=time.perf_counter()
     # Market valuation uses the exact same requested day; no prior-security-day
     # fill. All ratios compare latest observed report with market date, not PIT.
     con.execute("""CREATE TEMP TABLE valuation_metrics AS WITH market_data AS (
@@ -213,6 +244,8 @@ def build_views(con,asof,selected):
                WHEN close_cny IS NULL OR market_cap_cny IS NULL OR market_shares IS NULL THEN 'invalid_market_inputs'
                ELSE 'market_inputs_present' END market_status
         FROM market_data""",[selected])
+    mark("valuation_metrics",started)
+    started=time.perf_counter()
     con.execute("""CREATE TEMP TABLE financial_quality AS WITH checks AS (
         SELECT l.code,count(c.check_name) check_count,
             count(*) FILTER(WHERE c.status='outside_tolerance') outside_tolerance,
@@ -224,6 +257,8 @@ def build_views(con,asof,selected):
           AND (l.code,l.period,l.comp_type)=(c.code,c.period,c.comp_type) GROUP BY l.code)
         SELECT l.*,c.check_count,c.outside_tolerance,c.within_tolerance,c.unavailable,c.check_details
         FROM latest l JOIN checks c USING(code)""")
+    mark("financial_quality",started)
+    started=time.perf_counter()
     con.execute("""CREATE TEMP TABLE strategy_inputs AS
         SELECT l.code,l.period,l.comp_type,x.strategy,
           coalesce(s.status,CASE WHEN l.selection_status='latest_observed_period' THEN 'quality_record_missing' ELSE l.selection_status END) financial_status,s.missing_metrics,
@@ -238,6 +273,8 @@ def build_views(con,asof,selected):
         LEFT JOIN strategy_quality s ON l.selection_status='latest_observed_period'
           AND (l.code,l.period,l.comp_type,x.strategy)=(s.code,s.period,s.comp_type,s.strategy)
         JOIN valuation_metrics v ON v.code=l.code JOIN financial_quality q ON q.code=l.code""")
+    mark("strategy_inputs",started)
+    started=time.perf_counter()
     n=con.execute("SELECT count(*) FROM latest").fetchone()[0]
     if not n:
         raise ValueError("empty latest universe")
@@ -247,13 +284,20 @@ def build_views(con,asof,selected):
         count,unique=con.execute(f"SELECT count(*),count(DISTINCT ({key})) FROM {name}").fetchone()
         if count!=n*mult or count!=unique:
             raise ValueError("output grain mismatch: "+name)
+    mark("grain_checks",started)
     return n
 
 
 def build(root,raw,approve,output,requested=None):
     root,raw,output=(p.resolve() for p in (root,raw,output))
     a.separate(output,root,raw)
+    timings={}
+    def mark(name,started):
+        timings[name]=round(time.perf_counter()-started,3)
+        print("FIN21_PHASE",name,timings[name],flush=True)
+    started=time.perf_counter()
     doc=snapshot(root,raw,approve)
+    mark("snapshot_verify",started)
     selected=market_day(raw,doc["asof"],requested)
     output.parent.mkdir(parents=True,exist_ok=True)
     tmp=Path(tempfile.mkdtemp(prefix=".fin21-",dir=output.parent))
@@ -264,9 +308,12 @@ def build(root,raw,approve,output,requested=None):
              ("quality",("bvps","accounting_checks","strategy_quality"))):
             for name in names:
                 view(con,root,doc,layer,name)
+        started=time.perf_counter()
         evidence=market_views(con,raw,selected)
-        count=build_views(con,doc["asof"],selected)
+        mark("market_verify",started)
+        count=build_views(con,doc["asof"],selected,timings=timings)
         for name in TABLES:
+            started=time.perf_counter()
             path=tmp/(name+".parquet")
             con.execute("COPY (SELECT * FROM "+name+" ORDER BY code) TO "+a.literal(path)+" (FORMAT PARQUET, COMPRESSION ZSTD)")
             rows=con.execute("SELECT count(*) FROM "+name).fetchone()[0]
@@ -278,6 +325,7 @@ def build(root,raw,approve,output,requested=None):
                 raise ValueError("output row mismatch")
             files[name]={"path":path.name,"rows":rows,**a.file_info(path)}
             print("FIN21_TABLE",name,rows,flush=True)
+            mark("write_verify_"+name,started)
         stats={name:con.execute(sql).fetchall() for name,sql in {
             "selection":"SELECT selection_status,count(*) FROM latest GROUP BY 1 ORDER BY 1",
             "period":"SELECT period,count(*) FROM latest GROUP BY 1 ORDER BY 1",
@@ -286,6 +334,7 @@ def build(root,raw,approve,output,requested=None):
             "strategy":"SELECT strategy,financial_status,valuation_inputs_present,count(*) FROM strategy_inputs GROUP BY 1,2,3 ORDER BY 1,2,3",
             "quality":"SELECT count(*) FILTER(WHERE outside_tolerance>0),sum(outside_tolerance),sum(unavailable) FROM financial_quality"
         }.items()}
+    started=time.perf_counter()
     # Fail closed if any source changed during the run.
     if digest(root/"manifest.json")!=approve:
         raise ValueError("snapshot changed")
@@ -300,7 +349,8 @@ def build(root,raw,approve,output,requested=None):
         a.check(a.safe(raw,f["path"]),f)
     for relative,info in evidence.items():
         a.check(a.safe(raw,relative),info)
-    report={"state":"latest_financial_research_staged","formula_version":VERSION,
+    mark("source_rehash",started)
+    report={"phase_seconds":timings,"implementation":"fin21-p1","state":"latest_financial_research_staged","formula_version":VERSION,
        "asof":doc["asof"],"market_date":selected.isoformat(),
        "market_selection":"explicit_committed_day" if requested else "latest_observed_committed_day_at_or_before_snapshot",
        "snapshot_manifest_sha256":approve,"snapshot":str(root),"market_evidence":evidence,
