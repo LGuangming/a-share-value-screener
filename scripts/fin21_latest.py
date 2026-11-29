@@ -149,14 +149,28 @@ def build_views(con,asof,selected,*,optimized=True,timings=None):
     select_latest(con,asof)
     mark('latest_period_selection',started)
     started=time.perf_counter()
-    con.execute("""CREATE TEMP TABLE financial_statements AS
+    if optimized:
+        # Narrow the repeated history reads to latest keys using hash joins.
+        # NULL company types are deliberately not eligible for selection.
+        for table in ('period_selection','metrics','bvps','accounting_checks','strategy_quality'):
+            con.execute(f'''CREATE TEMP TABLE selected_{table} AS SELECT h.* FROM {table} h
+                JOIN latest l ON h.code=l.code AND h.period=l.period AND h.comp_type=l.comp_type
+                WHERE l.selection_status='latest_observed_period' ''')
+        mark('latest_history_materialization',started)
+        started=time.perf_counter()
+    def sql(query,params=None):
+        if optimized:
+            for table in ('period_selection','metrics','bvps','accounting_checks','strategy_quality'):
+                query=query.replace('LEFT JOIN '+table+' ','LEFT JOIN selected_'+table+' ')
+        return con.execute(query,params or [])
+    sql("""CREATE TEMP TABLE financial_statements AS
         SELECT l.code,l.period,l.comp_type,x.api,l.selection_status,
           CASE WHEN l.selection_status!='latest_observed_period' THEN l.selection_status
                ELSE coalesce(s.status,'missing_statement') END statement_status,
           s.group_id,g.end_type,g.candidate_date,g.version_ids,g.decisions
         FROM latest l CROSS JOIN (VALUES ('balancesheet'),('income'),('cashflow')) x(api)
         LEFT JOIN period_selection s ON l.selection_status='latest_observed_period'
-          AND (l.code,l.period,l.comp_type,x.api)=(s.code,s.period,s.comp_type,s.api)
+          AND l.code=s.code AND l.period=s.period AND l.comp_type=s.comp_type AND x.api=s.api
         LEFT JOIN field_groups g ON s.group_id=g.id""")
     # Preserve actual version rows, never synthesize a complete report from
     # different source versions. Unknown-type groups remain diagnostic only.
@@ -188,7 +202,7 @@ def build_views(con,asof,selected,*,optimized=True,timings=None):
         raise ValueError("statement version lineage mismatch")
     mark("statement_versions",started)
     started=time.perf_counter()
-    con.execute("""CREATE TEMP TABLE financial_metric_detail AS
+    sql("""CREATE TEMP TABLE financial_metric_detail AS
         SELECT l.code,l.period,l.comp_type,x.metric,
             CASE WHEN m.status='ok' THEN m."value" END AS "value",m.unit,
             CASE WHEN l.selection_status!='latest_observed_period' THEN l.selection_status
@@ -196,7 +210,7 @@ def build_views(con,asof,selected,*,optimized=True,timings=None):
             m.candidate_date_max,m.inputs,m.formula_version
         FROM latest l CROSS JOIN (SELECT unnest(?::VARCHAR[]) metric) x
         LEFT JOIN metrics m ON l.selection_status='latest_observed_period'
-          AND (l.code,l.period,l.comp_type,x.metric)=(m.code,m.period,m.comp_type,m.metric)""",[list(METRICS)])
+          AND l.code=m.code AND l.period=m.period AND l.comp_type=m.comp_type AND x.metric=m.metric""",[list(METRICS)])
     mark("financial_metric_detail",started)
     started=time.perf_counter()
     fields=[]
@@ -209,7 +223,7 @@ def build_views(con,asof,selected,*,optimized=True,timings=None):
     started=time.perf_counter()
     # Market valuation uses the exact same requested day; no prior-security-day
     # fill. All ratios compare latest observed report with market date, not PIT.
-    con.execute("""CREATE TEMP TABLE valuation_metrics AS WITH market_data AS (
+    sql("""CREATE TEMP TABLE valuation_metrics AS WITH market_data AS (
         SELECT l.code,l.period,l.comp_type,?::DATE market_date,
           CASE WHEN isfinite(p."close") AND p."close">0 THEN p."close" END close_cny,
           CASE WHEN isfinite(b.total_mv) AND b.total_mv>0 THEN b.total_mv*10000 END market_cap_cny,
@@ -246,7 +260,7 @@ def build_views(con,asof,selected,*,optimized=True,timings=None):
         FROM market_data""",[selected])
     mark("valuation_metrics",started)
     started=time.perf_counter()
-    con.execute("""CREATE TEMP TABLE financial_quality AS WITH checks AS (
+    sql("""CREATE TEMP TABLE financial_quality AS WITH checks AS (
         SELECT l.code,count(c.check_name) check_count,
             count(*) FILTER(WHERE c.status='outside_tolerance') outside_tolerance,
             count(*) FILTER(WHERE c.status='within_tolerance') within_tolerance,
@@ -254,12 +268,12 @@ def build_views(con,asof,selected,*,optimized=True,timings=None):
             list(struct_pack(check_name:=c.check_name,status:=c.status,residual:=c.residual,tolerance:=c.tolerance)
               ORDER BY c.check_name) FILTER(WHERE c.check_name IS NOT NULL) check_details
         FROM latest l LEFT JOIN accounting_checks c ON l.selection_status='latest_observed_period'
-          AND (l.code,l.period,l.comp_type)=(c.code,c.period,c.comp_type) GROUP BY l.code)
+          AND l.code=c.code AND l.period=c.period AND l.comp_type=c.comp_type GROUP BY l.code)
         SELECT l.*,c.check_count,c.outside_tolerance,c.within_tolerance,c.unavailable,c.check_details
         FROM latest l JOIN checks c USING(code)""")
     mark("financial_quality",started)
     started=time.perf_counter()
-    con.execute("""CREATE TEMP TABLE strategy_inputs AS
+    sql("""CREATE TEMP TABLE strategy_inputs AS
         SELECT l.code,l.period,l.comp_type,x.strategy,
           coalesce(s.status,CASE WHEN l.selection_status='latest_observed_period' THEN 'quality_record_missing' ELSE l.selection_status END) financial_status,s.missing_metrics,
           v.market_date,v.market_status,
@@ -271,7 +285,7 @@ def build_views(con,asof,selected,*,optimized=True,timings=None):
           false AS eligibility_certified
         FROM latest l CROSS JOIN (VALUES ('net_net'),('low_pb_financial'),('fcf_financial'),('quality_momentum_financial')) x(strategy)
         LEFT JOIN strategy_quality s ON l.selection_status='latest_observed_period'
-          AND (l.code,l.period,l.comp_type,x.strategy)=(s.code,s.period,s.comp_type,s.strategy)
+          AND l.code=s.code AND l.period=s.period AND l.comp_type=s.comp_type AND x.strategy=s.strategy
         JOIN valuation_metrics v ON v.code=l.code JOIN financial_quality q ON q.code=l.code""")
     mark("strategy_inputs",started)
     started=time.perf_counter()
