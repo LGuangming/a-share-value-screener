@@ -204,6 +204,24 @@ jobs:
           assert r["000002.SZ","revenue_ytd"]==("2026-03-31",None,2)
           assert r["000002.SZ","operating_cashflow_ytd"]==(None,None,0)
           PY
+      - name: FIN21-H3 PE storage probe fixture
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -o pipefail
+          cat tests/fin21_website_export_fixture.sql scripts/fin21_pe_storage_probe.sql | docker exec -i "$FIXTURE_CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U fixture_admin -d ashare_test > /tmp/fin21-pe-probe.csv
+          python - <<'PY'
+          from pathlib import Path
+          from scripts.fin21_followup import read_probe,probe_hint
+          from scripts.fin19_standardize import digest
+          p=Path("/tmp/fin21-pe-probe.csv")
+          r=read_probe(p,digest(p))
+          assert r["000001.SZ"]==("2026-11-27",1,"numeric_text","column_absent")
+          assert r["000002.SZ"]==("2026-11-27",2,"ambiguous","ambiguous")
+          assert probe_hint({"website_date":"2026-11-27"},r["000001.SZ"])=="numeric_raw_key_now_present_recheck_original_export"
+          PY
+      - name: FIN24-A unified financial reader contract
+        run: node --test tests/unified-financial-reader.test.cjs
       - name: Archive storage and real Parquet compatibility tests
         env:
           ARCHIVE_TEST_FIXTURES: '1'
