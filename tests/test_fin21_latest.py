@@ -17,6 +17,8 @@ from scripts import fin20_archive as a
 from scripts import fin21_latest as latest
 from scripts import fin21_acceptance as acceptance
 from scripts import fin21_website_reconcile as website
+from scripts import fin21_followup as followup
+from scripts import fin24_financial_reader as reader
 import test_fin19_standardize as fixture
 
 
@@ -110,6 +112,25 @@ class LatestTests(unittest.TestCase):
                               "match":4,"report_period_difference":4})
             self.assertEqual(report["rows"],16)
             self.assertFalse(report["website_live_parity_certified"])
+            h=root/"website-review"
+            sha=s.digest(h/"report.json")
+            diagnostics=followup.build(out,s.digest(out/"manifest.json"),h,sha,root/"followup")
+            self.assertEqual(diagnostics["scope_counts"],{"both_codes":1,"fin21_only_code":1})
+            self.assertEqual(diagnostics["codes"],2)
+            self.assertEqual(diagnostics["pe_diagnostic_counts"],{"fin21_only_code":1,"match":1})
+            with self.assertRaises(ValueError):
+                followup.build(out,s.digest(out/"manifest.json"),h,"0"*64,root/"wrong-h")
+            projection=root/"projection"
+            manifest=reader.build(out,s.digest(out/"manifest.json"),projection)
+            self.assertEqual(manifest["codes"],2)
+            data=json.loads((projection/"financial.json").read_text())
+            self.assertEqual(data["rows"][0]["metrics"]["ncav"]["value"],40.0)
+            self.assertEqual(data["rows"][0]["market"]["provider_pe_ttm"],5.0)
+            self.assertEqual(data["rows"][1]["metrics"]["ncav"]["value"],None)
+            self.assertEqual(data["rows"][1]["metrics"]["ncav"]["status"],"no_observed_financial_period")
+            self.assertEqual(manifest["files"]["financial.json"]["sha256"],s.digest(projection/"financial.json"))
+            with self.assertRaises(ValueError):
+                reader.build(out,s.digest(out/"manifest.json"),projection)
             with self.assertRaises(ValueError):
                 website.reconcile(out,s.digest(out/"manifest.json"),export,
                                   "0"*64,root/"bad-website")
@@ -124,6 +145,19 @@ class LatestTests(unittest.TestCase):
             marker.write_text("{}")
             with self.assertRaises((ValueError,FileNotFoundError)):
                 latest.build(snap,raw,approve,root/"bad")
+
+    def test_followup_hints_are_evidence_not_certification(self):
+        d="2026-11-28"
+        e=[(1,{"list_status":"L","list_date":"20200101"})]
+        self.assertEqual(followup.listing(e,d)[0],"reported_listed_not_tradability_certified")
+        self.assertEqual(followup.listing(e+[(2,{"list_status":"D","list_date":"20200101"})],d)[0],"conflicting_stock_basic_evidence")
+        self.assertEqual(followup.listing([],d)[0],"no_stock_basic_evidence")
+        self.assertEqual(followup.listing([(3,{"list_status":"D","list_date":"20200101","delist_date":"20251001"})],d)[0],"delist_date_on_or_before_cutoff")
+        for value,status,hint in [(1,"ok","provider_pe_missing_positive_fin21_ttm_profit"),
+                                  (0,"ok","provider_pe_missing_nonpositive_fin21_ttm_profit"),
+                                  (None,"missing","provider_pe_missing_ttm_profit_unavailable")]:
+            self.assertEqual(followup.pe_hint({"status":"both_missing"},value,status,True),hint)
+        self.assertEqual(followup.pe_hint({"status":"website_value_missing"},1,"ok",True),"website_export_missing_provider_pe")
 
     def test_website_difference_classifications(self):
         d="2026-11-27"
