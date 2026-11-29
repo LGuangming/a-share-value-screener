@@ -144,3 +144,71 @@ explicitly does not certify live website parity, PIT, or publication.
 Synthetic tests cover the comparator; actual SQL/export, database permissions,
 coverage, tie cases and same-date value discrepancies require separate VPS
 acceptance. Do not use the report as authority to update or delete website data.
+
+
+## FIN21-H2/H3 and FIN24-A joint acceptance
+
+H2/H3 consumes the already pinned H report and reconciliation CSV, not a
+new H build. Verify the original FIN21 manifest and all seven outputs,
+the H report approval, CSV digest and counts, and the linked FIN20 manifest
+and version-file hashes. FIN20 stock_basic evidence is versioned; conflicting
+listing evidence remains unresolved. H2 distinguishes income and cashflow
+missing code sets, their intersection and union, and FIN21 statement and
+metric availability. H3 uses same-session provider PE and FIN21 parent profit
+TTM status to describe positive/nonpositive/unavailable profit contexts.
+A provider ratio is never synthesized or filled from independent FIN21 PE.
+
+Optional H3 storage probe, via the existing authorized website read-only
+connection, with an explicitly successful psql exit:
+
+```bash
+umask 077
+psql -X -q -v ON_ERROR_STOP=1 -f scripts/fin21_pe_storage_probe.sql > pe-probe.csv
+sha256sum pe-probe.csv
+```
+
+The probe separates absent raw key, JSON/SQL null, invalid numeric and
+numeric text, plus absence/null/presence of a dedicated PE column.
+It is a *new* observation, not proof of the original export's storage state
+or ETL cause, even if dates match. Record export time and website revision.
+Do not send credentials into the report. Use a new output directory:
+
+```bash
+PY=/opt/ashare-research-runtime/bin/python
+"$PY" scripts/fin21_followup.py --root "$FIN21_ROOT" --approve "$FIN21_SHA" \
+  --review "$H_RESULT" --review-sha "$H_SHA" --output "$NEW_DIAGNOSTICS" \
+  --pe-probe pe-probe.csv --pe-probe-sha "$PE_PROBE_SHA"
+```
+
+Omit both PE probe flags for offline-only diagnosis. Outputs: coverage.csv
+(one row per code, listing evidence/version IDs and financial status),
+pe_ttm.csv (one row per code, original H classification and optional probe),
+report.json (unique-code counts, PE diagnostic groups and file digests).
+H2 does not certify daily listing, ST or tradability. H3 does not establish
+provider formula equivalence or that a loss necessarily causes missing PE.
+
+FIN24-A stages a single versioned, immutable reader projection from verified
+FIN21 tables. It contains 28 metric values/statuses/units, three statement
+selection statuses/group IDs/candidate dates, market inputs and separate
+provider/independent ratios, accounting quality counts, cutoff and source
+manifest identity. It does not expose raw statement payloads or strategy buy
+signals. Amounts are CNY except per-share/ratio/share quantities indicated
+by field and units; report dates remain FIN21 compact dates.
+Zero is not missing. Unknown code returns null; malformed or hash-mismatched
+snapshot throws, no fallback to legacy data.
+
+```bash
+"$PY" scripts/fin24_financial_reader.py --root "$FIN21_ROOT" \
+  --approve "$FIN21_SHA" --output "$NEW_READER_STAGE"
+```
+
+Server-only `lib/unified-financial-reader.ts` validates the pinned JSON
+bytes and source SHA, then exposes get(code), listCodes() and snapshot
+identity. It is not called by the website yet; no HTTP route, database
+migration, write, automatic publication or production source change.
+FIN24-B/C will require a separately accepted transport/storage and shadow
+read comparison with legacy website data. This JSON projection is a staged
+contract/acceptance adapter, not the final production storage design.
+CI runs synthetic FIN20/21/H2/H3/FIN24 projection and server-reader tests
+plus the PostgreSQL storage probe fixture. Actual VPS results and root-cause
+resolution remain separate acceptance gates.
