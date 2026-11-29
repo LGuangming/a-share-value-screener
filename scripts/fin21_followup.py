@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from contextlib import closing
 import csv
 import json
+import re
 from pathlib import Path
 import tempfile
 try:
@@ -127,12 +128,62 @@ def write_csv(path, rows):
         writer.writeheader()
         writer.writerows(rows)
 
-def build(root, fin_sha, review, review_sha, output):
+PROBE_HEADER=("code","observation_date","top_count","raw_state","column_state")
+RAW_STATES={"raw_sql_null","raw_not_object","key_absent","json_null","numeric_text","invalid_numeric","no_observation","ambiguous"}
+COLUMN_STATES={"column_absent","column_null","numeric_text","invalid_numeric","no_observation","ambiguous"}
+
+def read_probe(path, sha):
+    if digest(path)!=sha:
+        raise ValueError("PE probe approval mismatch")
+    rows={}
+    with path.open(newline="",encoding="utf-8") as stream:
+        reader=csv.DictReader(stream)
+        if tuple(reader.fieldnames or ())!=PROBE_HEADER:
+            raise ValueError("invalid PE probe header")
+        for r in reader:
+            if None in r or any(v is None for v in r.values()):
+                raise ValueError("invalid PE probe row")
+            code=r["code"]
+            if code in rows or not re.fullmatch(latest.CODE_PATTERN,code):
+                raise ValueError("invalid PE probe code")
+            d,n=iso(r["observation_date"]),int(r["top_count"])
+            raw,col=r["raw_state"],r["column_state"]
+            if n<0 or raw not in RAW_STATES or col not in COLUMN_STATES:
+                raise ValueError("invalid PE probe state")
+            if (n==0 and (d is not None or raw!="no_observation" or col!="no_observation")
+                or n>1 and (d is None or raw!="ambiguous" or col!="ambiguous")
+                or n==1 and (d is None or raw in {"ambiguous","no_observation"} or col in {"ambiguous","no_observation"})):
+                raise ValueError("inconsistent PE probe observation")
+            rows[code]=(d,n,raw,col)
+    if not rows or digest(path)!=sha:
+        raise ValueError("empty or changed PE probe")
+    return rows
+
+def probe_hint(row, probe):
+    if probe is None:
+        return "probe_code_unavailable"
+    d,n,raw,col=probe
+    if d!=iso(row["website_date"]) or n!=1:
+        return "probe_date_or_latest_count_not_comparable"
+    if raw=="numeric_text":
+        return "numeric_raw_key_now_present_recheck_original_export"
+    if col=="numeric_text":
+        return "numeric_dedicated_column_not_read_by_website"
+    return "raw_"+raw+"_and_"+col
+
+def build(root, fin_sha, review, review_sha, output, probe=None, probe_sha=None):
     root,review,output=(p.resolve() for p in (root,review,output))
     fin=load(root,fin_sha)
     snap=Path(fin["snapshot"]).resolve()
     a.separate(output,root,review,snap)
     rows=read_review(review,review_sha,fin_sha,fin)
+    if (probe is None)!=(probe_sha is None):
+        raise ValueError("PE probe path and approval required together")
+    probe_rows={}
+    if probe is not None:
+        probe=probe.resolve()
+        a.separate(output,probe)
+        probe_rows=read_probe(probe,probe_sha)
     with closing(a.connection()) as con:
         evidence=stock_evidence(con,snap,fin)
         def read(name):
@@ -180,9 +231,15 @@ def build(root, fin_sha, review, review_sha, output):
             website_date=r["website_date"],fin21_provider_pe=r["fin21_value"],website_provider_pe=r["website_value"],
             parent_profit_ttm=v[2] if v else None,parent_profit_ttm_status=v[3] if v else None,
             has_daily_basic=v[9] if v else None,
-            diagnostic_hint=pe_hint(r,v[2] if v else None,v[3] if v else None,v[9] if v else False)))
+            diagnostic_hint=pe_hint(r,v[2] if v else None,v[3] if v else None,v[9] if v else False),
+            probe_date=probe_rows.get(code,(None,None,None,None))[0],
+            probe_raw_state=probe_rows.get(code,(None,None,None,None))[2],
+            probe_column_state=probe_rows.get(code,(None,None,None,None))[3],
+            probe_hint=probe_hint(r,probe_rows.get(code)) if probe is not None else "probe_not_supplied"))
     load(root,fin_sha)
     read_review(review,review_sha,fin_sha,fin)
+    if probe is not None and digest(probe)!=probe_sha:
+        raise ValueError("PE probe changed")
     output.parent.mkdir(parents=True,exist_ok=True)
     tmp=Path(tempfile.mkdtemp(prefix=".fin21-followup-",dir=output.parent))
     write_csv(tmp/"coverage.csv",coverage)
@@ -197,11 +254,13 @@ def build(root, fin_sha, review, review_sha, output):
         "website_both_reports_missing_codes":sum(r["income_website_missing"] and r["cashflow_website_missing"] for r in coverage),
         "website_either_report_missing_codes":sum(r["income_website_missing"] or r["cashflow_website_missing"] for r in coverage),
         "pe_diagnostic_counts":counts(r["diagnostic_hint"] for r in pe),
+        "pe_probe_sha256":probe_sha,
+        "website_missing_pe_probe_counts":counts(r["probe_hint"] for r in pe if r["reconciliation_status"]=="website_value_missing"),
         "files":{n:a.file_info(tmp/n) for n in ("coverage.csv","pe_ttm.csv")},
         "production_published":False,"pit_certified":False,"listing_certified":False,
         "limitations":["stock_basic observations are not daily listing/ST/suspension certification",
           "PE missing hints use FIN21 profit, not provider formula or causal proof",
-          "website raw key/ETL root cause requires separate read-only database probe"]}
+          "optional PE probe is a new database observation, not the original H snapshot or proof of ETL cause"]}
     (tmp/"report.json").write_text(json.dumps(result,indent=2)+"\n")
     if output.exists():
         raise ValueError("output appeared")
@@ -215,8 +274,10 @@ def main():
         p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--approve",required=True)
     p.add_argument("--review-sha",required=True)
+    p.add_argument("--pe-probe",type=Path)
+    p.add_argument("--pe-probe-sha")
     x=p.parse_args()
-    build(x.root,x.approve,x.review,x.review_sha,x.output)
+    build(x.root,x.approve,x.review,x.review_sha,x.output,x.pe_probe,x.pe_probe_sha)
 
 if __name__=="__main__":
     main()
