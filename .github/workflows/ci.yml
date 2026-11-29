@@ -184,6 +184,26 @@ jobs:
         run: python -m unittest discover -s tests -p test_fin20_archive.py -v
       - name: FIN21 published snapshot latest financial research fixture
         run: python -m unittest discover -s tests -p test_fin21_latest.py -v
+      - name: FIN21-H read-only PostgreSQL export fixture
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -o pipefail
+          cat tests/fin21_website_export_fixture.sql scripts/fin21_website_export.sql | docker exec -i "$FIXTURE_CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U fixture_admin -d ashare_test > /tmp/fin21-website.csv
+          python - <<'PY'
+          from pathlib import Path
+          from decimal import Decimal
+          from scripts.fin21_website_reconcile import read_website
+          r=read_website(Path("/tmp/fin21-website.csv"))
+          assert len(r)==16
+          assert r["000001.SZ","close_cny"]==("2026-11-27",Decimal("10"),1)
+          assert r["000001.SZ","revenue_ytd"]==("2026-03-31",Decimal("100"),1)
+          assert r["000001.SZ","parent_profit_ytd"]==("2026-03-31",Decimal("0"),1)
+          assert r["000001.SZ","operating_cashflow_ytd"]==("2025-12-31",Decimal("12"),1)
+          assert r["000002.SZ","close_cny"]==("2026-11-27",None,2)
+          assert r["000002.SZ","revenue_ytd"]==("2026-03-31",None,2)
+          assert r["000002.SZ","operating_cashflow_ytd"]==(None,None,0)
+          PY
       - name: Archive storage and real Parquet compatibility tests
         env:
           ARCHIVE_TEST_FIXTURES: '1'
