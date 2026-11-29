@@ -13,6 +13,7 @@ from scripts import fin19_metrics as m
 from scripts import fin19_quality as q
 from scripts import fin20_archive as a
 from scripts import fin21_latest as latest
+from scripts import fin21_acceptance as acceptance
 import test_fin19_standardize as fixture
 
 
@@ -81,6 +82,16 @@ class LatestTests(unittest.TestCase):
                 self.assertEqual(con.execute("SELECT count(*) FROM "+read("statement_versions")).fetchone()[0],2)
                 self.assertEqual(con.execute("SELECT count(*) FROM "+read("financial_statements")).fetchone()[0],6)
                 self.assertEqual(con.execute("SELECT count(*) FROM "+read("strategy_inputs")+" WHERE eligibility_certified").fetchone()[0],0)
+            reference=root/"reference"
+            latest.build(snap,raw,approve,reference,optimized=False)
+            acceptance.compare(reference,out,s.digest(reference/"manifest.json"),s.digest(out/"manifest.json"))
+            diag=root/"diagnostics"
+            acceptance.diagnose(out,s.digest(out/"manifest.json"),diag)
+            self.assertTrue((diag/"exceptions.csv").is_file())
+            self.assertTrue((diag/"metric_exceptions.csv").is_file())
+            self.assertTrue((diag/"accounting_checks.parquet").is_file())
+            with self.assertRaises(ValueError):
+                acceptance.compare(reference,out,"0"*64,s.digest(out/"manifest.json"))
             with self.assertRaises(ValueError):
                 latest.build(snap,raw,"0"*64,root/"wrong")
             with self.assertRaises(ValueError):
