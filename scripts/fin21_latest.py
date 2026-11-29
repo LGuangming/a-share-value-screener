@@ -302,7 +302,7 @@ def build_views(con,asof,selected,*,optimized=True,timings=None):
     return n
 
 
-def build(root,raw,approve,output,requested=None):
+def build(root,raw,approve,output,requested=None,*,optimized=True):
     root,raw,output=(p.resolve() for p in (root,raw,output))
     a.separate(output,root,raw)
     timings={}
@@ -325,7 +325,7 @@ def build(root,raw,approve,output,requested=None):
         started=time.perf_counter()
         evidence=market_views(con,raw,selected)
         mark("market_verify",started)
-        count=build_views(con,doc["asof"],selected,timings=timings)
+        count=build_views(con,doc["asof"],selected,optimized=optimized,timings=timings)
         for name in TABLES:
             started=time.perf_counter()
             path=tmp/(name+".parquet")
@@ -364,7 +364,7 @@ def build(root,raw,approve,output,requested=None):
     for relative,info in evidence.items():
         a.check(a.safe(raw,relative),info)
     mark("source_rehash",started)
-    report={"phase_seconds":timings,"implementation":"fin21-p1","state":"latest_financial_research_staged","formula_version":VERSION,
+    report={"phase_seconds":timings,"implementation":"fin21-p1" if optimized else "fin21-reference","state":"latest_financial_research_staged","formula_version":VERSION,
        "asof":doc["asof"],"market_date":selected.isoformat(),
        "market_selection":"explicit_committed_day" if requested else "latest_observed_committed_day_at_or_before_snapshot",
        "snapshot_manifest_sha256":approve,"snapshot":str(root),"market_evidence":evidence,
