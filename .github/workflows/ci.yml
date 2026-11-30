@@ -226,6 +226,10 @@ jobs:
           PY
       - name: FIN24-A unified financial reader contract
         run: node --test tests/unified-financial-reader.test.cjs
+      - name: FIN24-D lab scripts syntax and isolation checks
+        run: |
+          bash -n scripts/fin24_lab_vps.sh
+          python -m py_compile scripts/fin24_lab.py scripts/fin24_lab_http.py scripts/fin24_lab_update.py
       - name: FIN24-C shadow website reader and restricted PostgreSQL integration
         env:
           FIN24_DB_URL: postgresql://fixture_admin:fixture_only@127.0.0.1:5432/ashare_test
