@@ -6,9 +6,10 @@ const SHA=/^[0-9a-f]{64}$/;
 const CODE=/^(60[0135][0-9]{3}\.SH|00[0123][0-9]{3}\.SZ)$/;
 type RecordRow=Record<string,unknown>;
 type Query=(sql:string,values:unknown[])=>Promise<RecordRow[]>;
-export function resolveShadowMode(value:string|undefined):"legacy"|"shadow"{
+type ReadMode="shadow"|"standardized";
+export function resolveShadowMode(value:string|undefined):"legacy"|ReadMode{
   if(value===undefined||value===""||value==="legacy")return "legacy";
-  if(value==="shadow")return "shadow";
+  if(value==="shadow"||value==="standardized")return value;
   throw Error("Invalid FIN24_READ_MODE");
 }
 let pool:Pool|null=null;
@@ -34,10 +35,10 @@ const iso=(x:unknown):x is string=>{
   const d=new Date(x+"T00:00:00Z");
   return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===x;
 };
-function identity(r:RecordRow):ShadowIdentity{
+function identity(r:RecordRow,mode:ReadMode):ShadowIdentity{
   need(typeof r.snapshot_id==="string"&&SHA.test(r.snapshot_id)&&typeof r.source_sha==="string"&&SHA.test(r.source_sha),"invalid identity");
-  need(iso(r.asof)&&iso(r.market_date)&&r.market_date<=r.asof&&typeof r.formula_version==="string"&&r.formula_version.length>0,"invalid dates/version");
-  return {snapshotId:r.snapshot_id,sourceSha:r.source_sha,asof:r.asof,marketDate:r.market_date,formulaVersion:r.formula_version};
+  need(iso(r.asof)&&iso(r.market_date)&&(mode==="standardized"||r.market_date<=r.asof)&&typeof r.formula_version==="string"&&r.formula_version.length>0,"invalid dates/version");
+  return {snapshotId:r.snapshot_id,sourceSha:r.source_sha,asof:r.asof,marketDate:r.market_date,formulaVersion:r.formula_version,...(mode==="standardized"?{displayMode:"standardized" as const}:{})};
 }
 function parseRow(r:RecordRow,id:ShadowIdentity):ShadowRow{
   need(r.payload!==null&&typeof r.payload==="object"&&!Array.isArray(r.payload),"invalid payload");
@@ -45,7 +46,7 @@ function parseRow(r:RecordRow,id:ShadowIdentity):ShadowRow{
   need(row.code===r.code,"code mismatch");
   parseFinancialSnapshot({schema:"fin24-financial-reader-v1",fin21_manifest_sha256:id.sourceSha,
     asof:id.asof,market_date:id.marketDate,formula_version:id.formulaVersion,
-    pit_certified:false,production_published:false,codes:1,rows:[row]},id.sourceSha);
+    pit_certified:false,production_published:false,codes:1,rows:[row]},id.sourceSha,id.displayMode==="standardized");
   const s=row.security;
   need(s&&s.listing_certified===false&&["both_codes","fin21_only_code"].includes(s.scope)&&
     typeof s.listing_hint==="string"&&Array.isArray(s.stock_basic_version_ids)&&
@@ -55,13 +56,13 @@ function parseRow(r:RecordRow,id:ShadowIdentity):ShadowRow{
   return row;
 }
 // One SQL statement, one MVCC snapshot. Never read an unpinned second pointer.
-export async function readShadowDetail(query:Query,code:string):Promise<ShadowDetail>{
+export async function readShadowDetail(query:Query,code:string,mode:ReadMode="shadow"):Promise<ShadowDetail>{
   if(!CODE.test(code))return {state:"not_covered"};
   const rows=await query(`SELECT snapshot_id,source_sha,asof,market_date,formula_version,code,payload
-    FROM fin24_research.shadow_rows WHERE code=$1`,[code]);
+    FROM ${mode==="standardized"?"fin24_display.display_rows":"fin24_research.shadow_rows"} WHERE code=$1`,[code]);
   if(!rows.length)return {state:"not_covered"};
   need(rows.length===1&&rows[0].code===code,"duplicate or wrong code");
-  const id=identity(rows[0]);
+  const id=identity(rows[0],mode);
   return {state:"ready",identity:id,row:parseRow(rows[0],id)};
 }
 const number=(v:unknown):number|null=>{
@@ -70,7 +71,7 @@ const number=(v:unknown):number|null=>{
 const metricStatus=(v:unknown,n:number|null):string=>{
   need(typeof v==="string"&&v.length>0&&((v==="ok")===(n!==null)),"invalid metric projection status/value");return v;
 };
-export async function readShadowScreen(query:Query,day:string):Promise<ShadowScreen>{
+export async function readShadowScreen(query:Query,day:string,mode:ReadMode="shadow"):Promise<ShadowScreen>{
   if(!iso(day))return {state:"date_mismatch"};
   const rows=await query(`SELECT snapshot_id,source_sha,asof,market_date,formula_version,code,
     jsonb_build_object('price',payload->'market'->'close_cny','pb',payload->'market'->'provider_pb',
@@ -78,12 +79,12 @@ export async function readShadowScreen(query:Query,day:string):Promise<ShadowScr
     'ncav',payload->'metrics'->'ncav'->'value','ncavStatus',payload->'metrics'->'ncav'->'status',
     'parentProfitTtm',payload->'metrics'->'parent_profit_ttm'->'value',
     'profitStatus',payload->'metrics'->'parent_profit_ttm'->'status','period',payload->'period') AS projection
-    FROM fin24_research.shadow_current_listed ORDER BY code`,[]);
+    FROM ${mode==="standardized"?"fin24_display.display_current_listed":"fin24_research.shadow_current_listed"} ORDER BY code`,[]);
   if(!rows.length)return {state:"not_covered"};
-  const id=identity(rows[0]);if(id.marketDate!==day)return {state:"date_mismatch"};
+  const id=identity(rows[0],mode);if(id.marketDate!==day)return {state:"date_mismatch"};
   const seen=new Set<string>();const result:ShadowScreenRow[]=[];
   for(const r of rows){
-    const other=identity(r);
+    const other=identity(r,mode);
     need(JSON.stringify(other)===JSON.stringify(id),"mixed snapshots");
     need(typeof r.code==="string"&&CODE.test(r.code)&&!seen.has(r.code),"invalid or duplicate code");
     seen.add(r.code);
@@ -99,13 +100,15 @@ export async function readShadowScreen(query:Query,day:string):Promise<ShadowScr
 }
 export async function shadowDetail(code:string):Promise<ShadowDetail>{
   try{
-    if(resolveShadowMode(process.env.FIN24_READ_MODE)==="legacy")return {state:"disabled"};
-    return await readShadowDetail(reader(),code);
+    const mode=resolveShadowMode(process.env.FIN24_READ_MODE);
+    if(mode==="legacy")return {state:"disabled"};
+    return await readShadowDetail(reader(),code,mode);
   }catch{console.error("FIN24 shadow detail unavailable");return {state:"unavailable"};}
 }
 export async function shadowScreen(day:string):Promise<ShadowScreen>{
   try{
-    if(resolveShadowMode(process.env.FIN24_READ_MODE)==="legacy")return {state:"disabled"};
-    return await readShadowScreen(reader(),day);
+    const mode=resolveShadowMode(process.env.FIN24_READ_MODE);
+    if(mode==="legacy")return {state:"disabled"};
+    return await readShadowScreen(reader(),day,mode);
   }catch{console.error("FIN24 shadow screen unavailable");return {state:"unavailable"};}
 }
