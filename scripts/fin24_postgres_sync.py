@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from urllib.parse import urlsplit,unquote,parse_qsl
 try:
     from .fin21_latest import METRICS, APIS, CODE_PATTERN
     from .fin24_financial_reader import MARKET_FIELDS, SCHEMA, json_number
@@ -286,8 +287,17 @@ def execute(sql):
     require(url and url.startswith(("postgresql://","postgres://")),"dedicated FIN24_DB_URL required")
     # No password in command line or logs; do not inherit PG* connection settings.
     env={k:v for k,v in os.environ.items() if not k.startswith("PG") and k!="FIN24_DB_URL"}
-    env.update(PGDATABASE=url,PGCONNECT_TIMEOUT="10",PGAPPNAME="fin24-shadow-sync")
-    p=subprocess.run(["psql","-X","-qAt","-v","ON_ERROR_STOP=1"],input=sql,text=True,
+    u=urlsplit(url)
+    require(u.hostname and u.username and u.path.startswith("/") and len(u.path)>1
+        and not u.fragment,"invalid dedicated PostgreSQL URL")
+    opts=dict(parse_qsl(u.query,strict_parsing=True))
+    require(set(opts)<={"sslmode"} and opts.get("sslmode","prefer") in
+        {"disable","allow","prefer","require","verify-ca","verify-full"},"unsupported PostgreSQL URL options")
+    env.update(PGHOST=u.hostname,PGPORT=str(u.port or 5432),PGUSER=unquote(u.username),
+        PGPASSWORD=unquote(u.password or ""),PGDATABASE=unquote(u.path[1:]),
+        PGCONNECT_TIMEOUT="10",PGAPPNAME="fin24-shadow-sync",
+        PGSSLMODE=opts.get("sslmode","prefer"),PGPASSFILE="/dev/null")
+    p=subprocess.run(["psql","-X","-w","-qAt","-v","ON_ERROR_STOP=1"],input=sql,text=True,
         stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
     if p.returncode:
         # Database messages may contain row contents; don't print them into shared logs.
