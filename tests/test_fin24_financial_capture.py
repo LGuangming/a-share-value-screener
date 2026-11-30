@@ -101,6 +101,21 @@ class CaptureTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT count(*) FROM sources WHERE source_class='daily'").fetchone()[0],5)
                 self.assertEqual(db.execute("SELECT accepted_rows FROM sources WHERE source_class='daily' AND api='income'").fetchone()[0],1)
 
+    def test_no_new_disclosure_does_not_publish_financial_batch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);archive=root/"archive";archive.mkdir()
+            work=root/"work";capture.workspace(archive,work)
+            provider=FakeProvider()
+            with patch.object(capture,"today",return_value=date(2026,11,30)),patch.object(capture,"now",return_value="2026-11-30T08:00:00+00:00"):
+                plan=capture.discover(archive,work,"2026-11-30","2026-11-30",["20260930"],[],provider)
+                self.assertEqual(plan["tasks"],[])
+                approval=capture.sha((work/"plan.json").read_bytes())
+                sealed=capture.seal(work,approval)
+                self.assertEqual(sealed["status"],"DISCLOSURE_ONLY_NO_FINANCE_CHANGE")
+                with self.assertRaises(ValueError):
+                    capture.publish(archive,work,sealed["commit_sha256"])
+                self.assertEqual(len(provider.calls),1)
+
     def test_wrong_grain_and_truncation(self):
         row={k:None for k in c.FIELDS["income"]};row.update(ts_code="000001.SZ",end_date="20260930")
         with self.assertRaises(ValueError):c.rows_valid("income",[row],"20260930","000002.SZ")
