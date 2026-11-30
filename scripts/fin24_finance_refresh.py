@@ -11,6 +11,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 try:
     from . import fin24_daily_readiness as readiness
+    from . import fin24_daily_capture_contract as capture
     from . import fin19_standardize as ledger
     from . import fin19_metrics as metrics
     from . import fin19_quality as quality
@@ -18,6 +19,7 @@ try:
     from . import fin24_postgres_sync as s
 except ImportError:
     import fin24_daily_readiness as readiness
+    import fin24_daily_capture_contract as capture
     import fin19_standardize as ledger
     import fin19_metrics as metrics
     import fin19_quality as quality
@@ -27,22 +29,37 @@ except ImportError:
 def validate_additions(report,raw):
     s.require(report["decision"]=="NEW_RAW_FILES_REVIEW","no eligible append-only source change")
     additions=report["old_raw_delta"]["added"]
-    s.require(additions and all(x.startswith("financial/") for x in additions),
-        "new disclosure or unknown source requires separate evidence review")
-    markers=[x for x in additions if x.endswith(".manifest.json")]
-    payloads=[x for x in additions if x.endswith(".jsonl.gz")]
-    s.require(len(markers)+len(payloads)==len(additions) and markers and
-        {x.removesuffix(".manifest.json") for x in markers}=={x.removesuffix(".jsonl.gz") for x in payloads},
-        "incomplete added financial pairs")
+    s.require(bool(additions),"no added sources")
     day=date.fromisoformat(s.iso(report["target_market_day"]))
     cutoff=date.fromisoformat(s.iso(report["financial_cutoff"]))
     s.require(day>cutoff,"target financial cutoff must advance")
+    legacy={x for x in additions if x.startswith("financial/")}
+    daily=set(additions)-legacy
+    s.require(all(x.startswith(capture.ROOT+"/") for x in daily),
+        "new disclosure or unknown source requires separate evidence review")
+    markers=sorted(x for x in legacy if x.endswith(".manifest.json"))
+    payloads={x for x in legacy if x.endswith(".jsonl.gz")}
+    s.require(len(markers)+len(payloads)==len(legacy) and
+        {x.removesuffix(".manifest.json") for x in markers}=={x.removesuffix(".jsonl.gz") for x in payloads},
+        "incomplete added financial pairs")
     for rel in markers:
         m=s.decode(archive.safe(raw,rel).read_bytes())
         timestamp=datetime.fromisoformat(m["captured_at_utc"])
         s.require(timestamp.tzinfo is not None and timestamp.astimezone(ZoneInfo("Asia/Shanghai")).date()==day,
             "new financial source not captured on target day")
         s.require(timestamp<=datetime.now(ZoneInfo("UTC")),"future capture timestamp")
+    consumed=set()
+    for rel in sorted(x for x in daily if x.endswith("/commit.json")):
+        path=archive.safe(raw,rel)
+        doc=s.decode(path.read_bytes())
+        relative=capture.validate_commit(path,doc)
+        s.require(path.parent==raw/relative and doc["capture_date"]==day.isoformat(),"daily capture date/path mismatch")
+        s.require(datetime.fromisoformat(doc["captured_at_utc"])<=datetime.now(ZoneInfo("UTC")),"future capture timestamp")
+        files={rel,*[(relative/info["file"]).as_posix() for info in doc["files"].values()]}
+        s.require(files<=daily and not files&consumed,"incomplete or duplicate daily capture additions")
+        consumed.update(files)
+        markers.append(rel)
+    s.require(consumed==daily and bool(markers),"uncommitted daily source additions")
     return markers
 
 def build(snapshot,sha,weekend,raw,target,receipt,receipt_sha,output):
