@@ -8,6 +8,7 @@ import csv
 from decimal import Decimal, InvalidOperation
 from datetime import date
 import json
+import re
 from pathlib import Path
 try:
     from . import fin24_lab as lab
@@ -53,7 +54,9 @@ def capture_export(capture,approval,output):
     def number(x):
         if x is None or isinstance(x,bool):return None
         try:
-            d=Decimal(str(x).strip())
+            text=str(x).strip()
+            if not re.fullmatch(r"[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?",text):return None
+            d=Decimal(text)
             return str(d) if d.is_finite() else None
         except (InvalidOperation,ValueError):return None
     with output.open("x",encoding="utf-8",newline="") as f:
