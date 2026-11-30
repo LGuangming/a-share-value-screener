@@ -6,6 +6,7 @@ import {X,ArrowUpRight,Search} from "lucide-react";
 import type {WorkspaceDetail,WorkspaceStock} from "@/lib/workspace-types";
 import {fixed,pct,moneyCny,signalLabel,stateLabel} from "@/lib/format";
 import {evaluateFundamentalReview,severityLabel} from "@/lib/review";
+import {shadowFacts,coherentShadowDetails,shadowStateLabel} from "@/lib/fin24-shadow-display";
 type Entry={code:string;detail?:WorkspaceDetail;error?:string};
 type CandidateGroup={id:string;name:string;error:string|null;count:number};
 const PAGE_SIZE=20;
@@ -57,6 +58,10 @@ export default function StockComparison({initialCodes,stocks,groups,day,director
     {name:"Net-Net 风险等级",value:d=>d.stock?severityLabel[evaluateFundamentalReview(d.stock).severity]:"—"},
     {name:"Net-Net 主要风险",value:d=>d.stock?evaluateFundamentalReview(d.stock).reasons.map(r=>r.label).join("；")||"暂无重点事项":"—"}
   ];
+  const showShadow=results.some(r=>r.detail?.shadow&&r.detail.shadow.state!=="disabled");
+  const coherent=coherentShadowDetails(results.map(r=>r.detail?.shadow));
+  const shadowRows=results.find(r=>r.detail?.shadow?.state==="ready")?.detail?.shadow;
+  const shadowLabels=shadowRows?.state==="ready"?shadowFacts(shadowRows).map(([label])=>label):[];
   return <section className="panel"><div className="panel-heading"><div><h2>股票对比</h2><p>已选择 {codes.length}/5 只股票</p></div><button className="tool-button" onClick={()=>update([])} disabled={!codes.length}>清空</button></div>
     <div className="compare-picker">
       <div className="compare-picker-toolbar">
@@ -80,5 +85,10 @@ export default function StockComparison({initialCodes,stocks,groups,day,director
       <div className="compare-picker-pagination"><button type="button" className="tool-button" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>上一页</button><span>{currentPage} / {pageCount}</span><button type="button" className="tool-button" disabled={currentPage>=pageCount} onClick={()=>setPage(currentPage+1)}>下一页</button></div>
     </div>
     {codes.length?<div className="table-scroll"><table className="results-table v4-compare-table"><thead><tr><th>指标</th>{codes.map(code=>{const d=results.find(r=>r.code===code);return <th key={code}><div className="v4-compare-heading"><Link className="stock-name" href={"/research?code="+encodeURIComponent(code)}>{d?.detail?.identity.name??code}<ArrowUpRight size={12}/></Link><button className="watch-button" aria-label={"移除"+code} onClick={()=>update(codes.filter(c=>c!==code))}><X size={14}/></button></div><small>{code}</small>{d?.error&&<p>{d.error}</p>}</th>;})}</tr></thead><tbody>{metrics.map(m=><tr key={m.name}><th scope="row">{m.name}</th>{codes.map(code=>{const r=results.find(x=>x.code===code);return <td key={code}>{r?.detail?m.value(r.detail):r?"—":"…"}</td>;})}</tr>)}</tbody></table></div>:<p className="muted">请添加股票开始对比。</p>}
+    {showShadow&&<div className="table-scroll"><h3>标准化财务对比 · 影子数据</h3>
+      {!coherent?<p role="status" className="note">快照版本不同，请重新选择股票后对比。</p>:
+      <table className="results-table v4-compare-table"><thead><tr><th>指标</th>{codes.map(code=><th key={code}>{identities.get(code)?.name??code}</th>)}</tr></thead>
+        <tbody><tr><th scope="row">快照版本</th>{codes.map(code=>{const d=results.find(r=>r.code===code)?.detail?.shadow;return <td key={code}>{d?.state==="ready"?d.identity.snapshotId.slice(0,12):d?shadowStateLabel[d.state]||"—":"—"}</td>;})}</tr>
+        {shadowLabels.map(label=><tr key={label}><th scope="row">{label}</th>{codes.map(code=>{const d=results.find(r=>r.code===code)?.detail?.shadow;return <td key={code}>{d?.state==="ready"?shadowFacts(d).find(([k])=>k===label)?.[1]??"—":"—"}</td>;})}</tr>)}</tbody></table>}</div>}
   </section>;
 }
