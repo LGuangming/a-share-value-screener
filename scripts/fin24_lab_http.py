@@ -53,7 +53,8 @@ def run(args):
     # plus a bounded provider PE sample and systematic remainder.
     forced=set(gap+positive+pe_gap[:min(20,args.samples)])
     step=max(1,len(codes)//args.samples)
-    selected=sorted(forced|set(codes[::step][:args.samples]))
+    selected=codes if args.full_universe else sorted(forced|set(codes[::step][:args.samples]))
+    s.require(bool(selected),"no overlap codes")
     status,_,_=request(url,"/api/research/"+codes[0])
     s.require(status==401,"unauthenticated API did not reject")
     status,headers,_=request(url,"/login",data={"password":password,"next":"/"})
@@ -70,7 +71,8 @@ def run(args):
             s.require(d["identity"]["ts_code"]==code and sh["state"]=="ready","API identity/state")
             ident=sh["identity"]
             s.require(ident["snapshotId"]==meta["snapshot_id"] and ident["sourceSha"]==meta["source_sha"]
-                and ident["marketDate"]==meta["market_date"] and ident["asof"]==meta["asof"],"API snapshot identity")
+                and ident["marketDate"]==meta["market_date"] and ident["asof"]==meta["asof"]
+                and ident["formulaVersion"]==meta["formula_version"],"API snapshot identity")
             s.require(sh["row"]==expected[code],"API payload mismatch")
             return {"code":code,"ms":elapsed,"status":"pass"}
         except Exception as e:
@@ -86,25 +88,30 @@ def run(args):
         pages[path]={"status":st,"bytes":len(body)}
         # Next server-rendered stock tab contains shadow content in HTML/RSC.
         if path.startswith("/stocks/"): pages[path]["shadow_label_present"]="标准化财务".encode() in body
+        if path=="/": pages[path]["shadow_label_present"]="标准化策略指标".encode() in body and "已发布候选覆盖".encode() in body
     failures=[r for r in results if r["status"]!="pass"]
     out={"state":"fin24-d-http-acceptance","snapshot_id":meta["snapshot_id"],"sampled_codes":len(selected),
         "universe":len(codes),"report_gap_sampled":len(set(gap)&set(selected)),
         "provider_pe_gap_sampled":len(set(pe_gap)&set(selected)),"positive_profit_pe_gap_sampled":len(set(positive)&set(selected)),
-        "workers":args.workers,"elapsed_seconds":elapsed,"p50_ms":percentile(times,.5),"p95_ms":percentile(times,.95),
+        "workers":args.workers,"full_universe":args.full_universe,"elapsed_seconds":elapsed,"p50_ms":percentile(times,.5),"p95_ms":percentile(times,.95),
         "max_ms":max(times),"failures":failures,"pages":pages,
         "http_pass":not failures and all(p["status"]==200 for p in pages.values()) and
             all(p.get("shadow_label_present",True) for p in pages.values()),
+        "performance_gate_pass":percentile(times,.95)<=args.p95_limit_ms and max(times)<=args.max_limit_ms,
+        "p95_limit_ms":args.p95_limit_ms,"max_limit_ms":args.max_limit_ms,
         "browser_interaction_certified":False,"production_published":False}
     return out
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port",type=int,default=3198);p.add_argument("--workers",type=int,default=4);p.add_argument("--samples",type=int,default=40)
+    p.add_argument("--full-universe",action="store_true");p.add_argument("--p95-limit-ms",type=float,default=500);p.add_argument("--max-limit-ms",type=float,default=5000)
     for k in ("reader","diagnostics","web-env","output"):p.add_argument("--"+k,type=Path,required=True)
     for k in ("financial-sha","source-sha","diagnostics-sha","h-sha"):p.add_argument("--"+k,required=True)
     a=p.parse_args();s.require(not a.output.exists(),"output already exists")
+    s.require(0<a.p95_limit_ms<=a.max_limit_ms<=25000,"invalid latency thresholds")
     out=run(a)
     with a.output.open("x") as f:json.dump(out,f,indent=2);f.write("\n")
     print(json.dumps(out,indent=2))
-    if not out["http_pass"]:raise SystemExit(1)
+    if not (out["http_pass"] and out["performance_gate_pass"]):raise SystemExit(1)
 if __name__=="__main__":main()
