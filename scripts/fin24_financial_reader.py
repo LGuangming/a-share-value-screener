@@ -1,6 +1,7 @@
 """FIN24-A: produce a pinned, read-only website financial interface snapshot."""
 import argparse
 from contextlib import closing
+from decimal import Decimal
 import json
 import math
 from pathlib import Path
@@ -21,6 +22,34 @@ MARKET_FIELDS=("close_cny","market_cap_cny","market_shares","provider_pb",
     "provider_pe_ttm","parent_equity_cny","pb_cap_to_reported_equity",
     "pe_latest_ttm","cap_to_positive_ncav","fcf_yield")
 SCHEMA="fin24-financial-reader-v1"
+
+def json_number(value):
+    """Convert DuckDB numerics to the JS number contract, without silent loss.
+    Decimal values must round-trip through the shortest decimal float string.
+    Integers outside JS safe range are not accepted by this v1 projection.
+    """
+    if value is None:
+        return None
+    if isinstance(value,bool):
+        raise ValueError("boolean in numeric field")
+    if isinstance(value,int):
+        if abs(value)>2**53-1:
+            raise ValueError("integer exceeds JavaScript safe range")
+        return value
+    if isinstance(value,Decimal):
+        if not value.is_finite():
+            raise ValueError("nonfinite decimal")
+        converted=float(value)
+        if not math.isfinite(converted) or Decimal(str(converted))!=value:
+            raise ValueError("decimal cannot round-trip through JSON number")
+        if value==value.to_integral_value() and abs(value)>2**53-1:
+            raise ValueError("integer exceeds JavaScript safe range")
+        return converted
+    if isinstance(value,float) and math.isfinite(value):
+        if value.is_integer() and abs(value)>2**53-1:
+            raise ValueError("integer exceeds JavaScript safe range")
+        return value
+    raise ValueError("invalid numeric field")
 
 def build(root,approve,output):
     root,output=root.resolve(),output.resolve()
@@ -47,7 +76,7 @@ def build(root,approve,output):
                 raise ValueError("invalid metric grain")
             if (status=="ok") != (value is not None):
                 raise ValueError("invalid metric value/status")
-            r[metric]={"value":value,"status":status,"unit":unit}
+            r[metric]={"value":json_number(value),"status":status,"unit":unit}
         for code,api,status,group,candidate in con.execute(
             "SELECT code,api,statement_status,group_id,candidate_date FROM "+read("financial_statements")).fetchall():
             r=row(code)["statements"]
@@ -62,13 +91,13 @@ def build(root,approve,output):
             if "market" in r or d.isoformat()!=doc["market_date"]:
                 raise ValueError("invalid market grain/date")
             r["market"]={"date":d.isoformat(),"status":market_status,"has_price":has_price,
-                "has_daily_basic":has_basic,**dict(zip(MARKET_FIELDS,values))}
+                "has_daily_basic":has_basic,**dict(zip(MARKET_FIELDS,map(json_number,values)))}
         for code,n,bad,ok,unavailable in con.execute(
             "SELECT code,check_count,outside_tolerance,within_tolerance,unavailable FROM "+read("financial_quality")).fetchall():
             r=row(code)
             if "quality" in r or n!=bad+ok+unavailable:
                 raise ValueError("invalid quality grain/count")
-            r["quality"]={"checks":n,"outside_tolerance":bad,"within_tolerance":ok,"unavailable":unavailable}
+            r["quality"]={"checks":json_number(n),"outside_tolerance":json_number(bad),"within_tolerance":json_number(ok),"unavailable":json_number(unavailable)}
     if not rows or len(rows)!=doc["codes"]:
         raise ValueError("financial reader universe mismatch")
     for r in rows.values():
