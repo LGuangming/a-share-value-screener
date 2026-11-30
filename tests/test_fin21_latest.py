@@ -206,7 +206,7 @@ class LatestTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sync.prepare(projection,"0"*64,s.digest(out/"manifest.json"),root/"followup",dsha,sha)
             if os.environ.get("FIN24_DB_URL"):
-                self.verify_postgres_sync(meta,rows)
+                self.verify_postgres_sync(meta,rows,root/"split")
             with self.assertRaises(ValueError):
                 reader.build(out,s.digest(out/"manifest.json"),projection)
             with self.assertRaises(ValueError):
@@ -224,7 +224,7 @@ class LatestTests(unittest.TestCase):
             with self.assertRaises((ValueError,FileNotFoundError)):
                 latest.build(snap,raw,approve,root/"bad")
 
-    def verify_postgres_sync(self,meta,rows):
+    def verify_postgres_sync(self,meta,rows,proof):
         from urllib.parse import urlsplit
         u=urlsplit(os.environ["FIN24_DB_URL"])
         self.assertEqual((u.hostname,u.path,u.username),("127.0.0.1","/ashare_test","fixture_admin"))
@@ -277,6 +277,7 @@ class LatestTests(unittest.TestCase):
         from unittest.mock import patch
         actual_execute=sync.execute
         actual_execute("""CREATE ROLE fin24_owner NOLOGIN;
+          GRANT CREATE ON DATABASE ashare_test TO fin24_owner;
           CREATE SCHEMA fin24_lab;
           CREATE TABLE fin24_lab.identity(singleton boolean PRIMARY KEY,purpose text,legacy_capture jsonb);
           INSERT INTO fin24_lab.identity VALUES(true,'fin24-shadow-isolated-v1',NULL);
@@ -301,6 +302,26 @@ class LatestTests(unittest.TestCase):
             retention=lab.storage_report(20)
             self.assertEqual(retention["snapshot_count"],2)
             self.assertEqual(retention["prune_candidates"],[])
+            from scripts import fin24_dual_sync as dual
+            metas,members=dual.prepare(proof,s.digest(proof/"report.json"),meta,rows)
+            first=json.loads(sync.execute(dual.stage_sql(meta,metas,members)))
+            self.assertEqual((first["new_finance_versions"],first["new_market_versions"],first["reconstructed_rows"]),(2,4,4))
+            self.assertIsNone(first["active_snapshot"])
+            again=json.loads(sync.execute(dual.stage_sql(meta,metas,members)))
+            self.assertEqual((again["new_finance_versions"],again["new_market_versions"]),(0,0))
+            old_id,new_id=[x["snapshot_id"] for x in metas]
+            sync.execute(dual.switch_sql(old_id,"none","activate"))
+            with self.assertRaises(RuntimeError):
+                sync.execute(dual.switch_sql(new_id,"none","activate"))
+            sync.execute(dual.switch_sql(new_id,old_id,"activate"))
+            self.assertEqual(sync.execute("SELECT distinct asof||'|'||market_date FROM fin24_dual.active_rows;"),"2026-11-28|2026-11-30")
+            self.assertEqual(sync.execute("SELECT count(*) FROM fin24_dual.active_rows;"),"2")
+            with self.assertRaises(RuntimeError):
+                sync.execute(dual.switch_sql(old_id,new_id,"activate"))
+            sync.execute(dual.switch_sql(old_id,new_id,"rollback"))
+            self.assertEqual(sync.execute("SELECT DISTINCT market_date FROM fin24_dual.active_rows;"),"2026-11-27")
+            self.assertEqual(sync.execute("SELECT snapshot_id FROM fin24_research.shadow_pointer WHERE singleton;"),sid)
+            self.assertEqual(sync.execute("SELECT count(*) FROM fin24_dual.events;"),"3")
         # D7: distinct display schema; the old pointer must never change.
         from scripts import fin24_display_lab as display
         with self.assertRaises(RuntimeError):
