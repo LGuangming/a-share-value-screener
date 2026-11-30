@@ -26,6 +26,8 @@ def prepare(proof,approval,base,rows):
         and report["financial_cutoff"]==base["asof"] and report["base_financial_sha256"]==base["financial_sha"],
         "review proof provenance mismatch")
     old,new=map(s.iso,report["market_dates"])
+    s.require(len(report["snapshot_ids"])==2 and len(set(report["snapshot_ids"]))==2
+        and all(s.SHA.fullmatch(x) for x in report["snapshot_ids"]),"invalid proof snapshot IDs")
     n=base["codes"]
     s.require(old==base["market_date"] and new>old and report["codes"]==len(rows)==n
         and report["counts"]=={"finance_versions":n,"market_versions":2*n,"snapshots":2,"members":2*n}
@@ -113,7 +115,7 @@ BEGIN
  THEN RAISE EXCEPTION 'dual row collision'; END IF;
  INSERT INTO fin24_dual.members SELECT snapshot_id,code,finance_sha,market_sha FROM pg_temp.incoming ON CONFLICT DO NOTHING;
  IF EXISTS(SELECT 1 FROM pg_temp.incoming i LEFT JOIN fin24_dual.snapshot_rows r USING(snapshot_id,code)
-      WHERE r.payload IS DISTINCT FROM i.finance || jsonb_build_object('market',i.market))
+      WHERE r.payload IS DISTINCT FROM (i.finance || jsonb_build_object('market',i.market)))
     OR EXISTS(SELECT 1 FROM pg_temp.identities i WHERE (i.meta->>'codes')::integer <>
        (SELECT count(*) FROM fin24_dual.members m WHERE m.snapshot_id=i.meta->>'snapshot_id'))
  THEN RAISE EXCEPTION 'dual reconstruction mismatch'; END IF;
