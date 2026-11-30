@@ -57,7 +57,7 @@ def workspace(root,work):
     c.require(work.stat().st_uid==os.geteuid() and not work.stat().st_mode&0o077,"private workspace required")
     return root,work
 
-def make_plan(config,observations):
+def make_plan(config,observations,receipts):
     day=iso(config["asof"]);since=iso(config["since"])
     events={}
     for period,rows in observations.items():
@@ -74,9 +74,21 @@ def make_plan(config,observations):
     keys=sorted(set(events)|review)
     tasks=[{"code":code,"period":period,"actual_date":events.get((code,period)),"api":api}
            for code,period in keys for api in c.KINDS if api!="disclosure_date"]
-    return {"schema":"fin24-daily-financial-plan-v1","config":config,
+    c.require(len(tasks)<=1600,"queue exceeds 1600 tasks; split explicit report periods or date window")
+    return {"schema":"fin24-daily-financial-plan-v1","config":config,"disclosure_receipts":receipts,
             "disclosure_sha256":sha(canonical(observations)),"disclosure_rows":sum(map(len,observations.values())),
             "events":len(events),"review_pairs":len(review),"tasks":tasks}
+
+def disclosure_evidence(work,config):
+    observations={};receipts={}
+    for period in config["periods"]:
+        path=work/("disclosure-"+period+".json")
+        record=read(path)
+        stamp=datetime.fromisoformat(record["captured_at_utc"])
+        c.require(stamp.tzinfo is not None and stamp.astimezone(CN).date()==iso(config["asof"]),"disclosure capture date mismatch")
+        observations[period]=c.rows_valid("disclosure_date",record["rows"],period)
+        receipts[period]={"captured_at_utc":record["captured_at_utc"],"sha256":sha(path.read_bytes()),"rows":len(observations[period])}
+    return observations,receipts
 
 def client():
     obj=TushareClient.from_environment()
@@ -99,8 +111,8 @@ def discover(root,work,asof,since,periods,review,provider=None):
     else:write(conf,config)
     if (work/"plan.json").exists():
         plan=read(work/"plan.json")
-        observations={p:read(work/("disclosure-"+p+".json"))["rows"] for p in periods}
-        c.require(plan==make_plan(config,observations),"stored plan mismatch")
+        observations,receipts=disclosure_evidence(work,config)
+        c.require(plan==make_plan(config,observations,receipts),"stored plan mismatch")
         return plan
     observations={}
     for period in periods:
@@ -111,7 +123,8 @@ def discover(root,work,asof,since,periods,review,provider=None):
             c.require(rows,"empty disclosure response")
             write(path,{"captured_at_utc":now(),"rows":rows})
         observations[period]=c.rows_valid("disclosure_date",read(path)["rows"],period)
-    plan=make_plan(config,observations)
+    observations,receipts=disclosure_evidence(work,config)
+    plan=make_plan(config,observations,receipts)
     write(work/"plan.json",plan)
     return plan
 
@@ -119,8 +132,8 @@ def load_plan(work,approval):
     plan=pinned(work/"plan.json",approval)
     config=read(work/"config.json")
     c.require(config["fields"]=={k:list(v) for k,v in c.FIELDS.items()},"field contract drift")
-    observations={p:read(work/("disclosure-"+p+".json"))["rows"] for p in config["periods"]}
-    c.require(plan==make_plan(config,observations),"plan or disclosure evidence mismatch")
+    observations,receipts=disclosure_evidence(work,config)
+    c.require(plan==make_plan(config,observations,receipts),"plan or disclosure evidence mismatch")
     return plan,observations
 
 def complete(task,rows,asof):
@@ -131,7 +144,7 @@ def complete(task,rows,asof):
     for row in rows:
         if str(row.get("report_type"))!="1":continue
         try:
-            if c.day(task["period"])<=c.day(row["f_ann_date"])<=iso(asof):return True
+            if c.day(task["period"])<=c.day(task["actual_date"])<=c.day(row["f_ann_date"])<=iso(asof):return True
         except (ValueError,TypeError):pass
     return False
 
