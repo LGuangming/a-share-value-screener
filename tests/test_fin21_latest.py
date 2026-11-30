@@ -187,6 +187,17 @@ class LatestTests(unittest.TestCase):
             self.assertEqual(data["rows"][1]["metrics"]["ncav"]["status"],"no_observed_financial_period")
             self.assertEqual(manifest["files"]["financial.json"]["sha256"],s.digest(projection/"financial.json"))
             fsha=manifest["files"]["financial.json"]["sha256"]
+            from scripts import fin24_split_storage_proof as split
+            split_result=split.build(projection,fsha,later,s.digest(later/"manifest.json"),root/"split")
+            self.assertEqual(split_result["finance_versions_reused"],2)
+            self.assertEqual(split_result["new_finance_versions_second_day"],0)
+            self.assertEqual(split_result["reconstructed_rows"],4)
+            self.assertEqual(split_result["counts"],{"finance_versions":2,"market_versions":4,"snapshots":2,"members":4})
+            self.assertEqual(split_result["financial_cutoff"],"2026-11-28")
+            self.assertEqual(split_result["market_dates"],["2026-11-27","2026-11-30"])
+            self.assertFalse(split_result["eligible_for_fin24_activation"])
+            with self.assertRaises(ValueError):
+                split.build(projection,fsha,prev,s.digest(prev/"manifest.json"),root/"same-day-split")
             dsha=s.digest(root/"followup/report.json")
             meta,rows=sync.prepare(projection,fsha,s.digest(out/"manifest.json"),root/"followup",dsha,sha)
             self.assertEqual(len(rows),2)
