@@ -390,22 +390,27 @@ jobs:
 
       # FIN24-D test-only artifact; never publish to the production registry.
       - name: Export exact accepted FIN24 shadow Web
-        if: success() && github.repository == 'LGuangming/a-share-value-screener' && github.ref == 'refs/heads/research/fin19-financial-standardization'
+        if: success() && github.repository == 'LGuangming/a-share-value-screener' && github.event_name == 'pull_request' && github.event.pull_request.number == 49 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'research/fin19-financial-standardization' && github.event.pull_request.base.ref == 'main'
+        env:
+          FIN24_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         shell: bash
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/fin24-shadow-web"
           mkdir -p "$dir"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$FIN24_HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
           printf '%s\n' "$GITHUB_SHA" > "$dir/revision.txt"
+          printf '%s\n' "$FIN24_HEAD_SHA" > "$dir/head-revision.txt"
           docker image inspect ashare-web:ci --format '{{.Id}}' > "$dir/web-id.txt"
           test "$(docker image inspect ashare-web:ci --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
           docker save -o "$dir/web.tar" ashare-web:ci
-          (cd "$dir"; sha256sum web.tar web-id.txt revision.txt > SHA256SUMS)
+          (cd "$dir"; sha256sum web.tar web-id.txt revision.txt head-revision.txt > SHA256SUMS)
       - name: Transfer accepted FIN24 shadow Web (test-only)
-        if: success() && github.repository == 'LGuangming/a-share-value-screener' && github.ref == 'refs/heads/research/fin19-financial-standardization'
+        if: success() && github.repository == 'LGuangming/a-share-value-screener' && github.event_name == 'pull_request' && github.event.pull_request.number == 49 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'research/fin19-financial-standardization' && github.event.pull_request.base.ref == 'main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: fin24-shadow-web-${{ github.sha }}-a${{ github.run_attempt }}
+          name: fin24-shadow-web-${{ github.event.pull_request.head.sha }}-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/fin24-shadow-web/
           retention-days: 3
           compression-level: 0
