@@ -100,20 +100,23 @@ and new legacy capture are separate evidence.
 ## D3 — test Web artifact
 
 After complete successful CI, download the test-only artifact
-fin24-shadow-web-<full-revision>-a<attempt> from the successful run.
-It contains web.tar, web-id.txt, revision.txt and SHA256SUMS, and expires in
-three days. Use an authorized GitHub artifact download or gh run download.
+fin24-shadow-web-<PR-head-revision>-a<attempt> from the successful PR #49 run.
+It contains web.tar, web-id.txt, revision.txt (tested PR merge commit),
+head-revision.txt (PR source commit) and SHA256SUMS, and expires in three days.
+Verify both commit identities against the approved CI run; the tested merge
+commit, not the PR head, is the Web image revision label. Use an authorized GitHub artifact download or gh run download.
 No production registry publishing is involved.
 
 ```bash
 cd "$ARTIFACT_DIR"
 sha256sum -c SHA256SUMS
-test "$(cat revision.txt)" = "$APPROVED_REVISION"
+test "$(cat head-revision.txt)" = "$APPROVED_HEAD_REVISION"
+test "$(cat revision.txt)" = "$APPROVED_TESTED_MERGE_REVISION"
 docker load -i web.tar
 IMAGE=$(cat web-id.txt)
 test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "$IMAGE"
 cd "$SOURCE_DIR"
-bash scripts/fin24_lab_vps.sh start-web "$IMAGE" "$APPROVED_REVISION" 3198
+bash scripts/fin24_lab_vps.sh start-web "$IMAGE" "$APPROVED_TESTED_MERGE_REVISION" 3198
 ```
 
 Only loopback port 3198 is published, and no production network or storage
