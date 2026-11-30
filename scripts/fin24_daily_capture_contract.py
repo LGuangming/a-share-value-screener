@@ -2,6 +2,8 @@
 from datetime import date,datetime
 from pathlib import Path
 import re
+import json
+import hashlib
 from zoneinfo import ZoneInfo
 
 ROOT="_incremental/financial"
@@ -42,7 +44,31 @@ def identity(doc):
             and type(info["bytes"]) is int and info["bytes"]>0
             and type(info["rows"]) is int and info["rows"]>=0
             and info["fields"]==list(FIELDS[api]),"invalid daily capture file entry")
+    plan=doc["plan"]
+    encoded=json.dumps(plan,sort_keys=True,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()+b"\n"
+    require(hashlib.sha256(encoded).hexdigest()==doc["plan_sha256"] and
+        plan["schema"]=="fin24-daily-financial-plan-v1" and plan["config"]["asof"]==d.isoformat(),
+        "plan identity mismatch")
+    require(plan["config"]["fields"]=={k:list(v) for k,v in FIELDS.items()} and
+        len(plan["tasks"])==len(doc["tasks"]),"task grid mismatch")
+    counts={k:0 for k in KINDS}
+    counts["disclosure_date"]=plan["disclosure_rows"]
+    seen=set()
+    for t,r in zip(plan["tasks"],doc["tasks"]):
+        key=(t["code"],t["period"],t["api"])
+        require(t["api"] in KINDS[:-1] and CODE.fullmatch(t["code"]) and key not in seen
+            and day(t["period"])<d,"invalid task identity")
+        seen.add(key)
+        require(all(r.get(k)==v for k,v in t.items()) and SHA.fullmatch(r["response_sha256"])
+            and type(r["rows"]) is int and 0<=r["rows"]<100,"invalid task receipt")
+        stamp=datetime.fromisoformat(r["captured_at_utc"])
+        require(stamp.tzinfo is not None and stamp.astimezone(ZoneInfo("Asia/Shanghai")).date()==d and stamp<=t_capture(doc),"task timestamp mismatch")
+        counts[t["api"]]+=r["rows"]
+    require(all(counts[k]==doc["files"][k]["rows"] for k in KINDS),"daily task row totals mismatch")
     return Path(ROOT)/("day="+d.strftime("%Y%m%d"))/("batch="+doc["plan_sha256"])
+
+def t_capture(doc):
+    return datetime.fromisoformat(doc["captured_at_utc"])
 
 def rows_valid(api,rows,period,code=None):
     require(isinstance(rows,list) and len(rows)<(6000 if api=="disclosure_date" else 100),"possible provider truncation")
