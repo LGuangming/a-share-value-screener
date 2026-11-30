@@ -35,11 +35,15 @@ fingerprint() {
     'fin24_research.shadow_events:event_id'
     'fin24_lab.identity:singleton'
   )
-  local entry table keys
+  local entry table keys display
+  display=$(docker exec "$server" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d ashare_test -c "SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='fin24_display')")
+  if [[ "$display" == t ]]; then
+    tables+=('fin24_display.finance_versions:code,finance_sha' 'fin24_display.market_versions:code,market_sha' 'fin24_display.snapshots:snapshot_id' 'fin24_display.members:snapshot_id,code' 'fin24_display.pointer:singleton' 'fin24_display.events:event_id')
+  fi
   # Reject unknown tables rather than asserting full parity for an incomplete inventory.
   printf '%s\n' "${tables[@]}" | cut -d: -f1 | LC_ALL=C sort > "$dest/expected-tables"
   docker exec "$server" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d ashare_test -c \
-    "SELECT schemaname||'.'||tablename FROM pg_tables WHERE schemaname IN ('public','fin24_lab','fin24_research') ORDER BY 1" \
+    "SELECT schemaname||'.'||tablename FROM pg_tables WHERE schemaname IN ('public','fin24_lab','fin24_research','fin24_display') ORDER BY 1" \
     | LC_ALL=C sort > "$dest/actual-tables"
   diff -u "$dest/expected-tables" "$dest/actual-tables"
   for entry in "${tables[@]}"; do
@@ -58,6 +62,11 @@ fingerprint() {
      has_table_privilege('fin24_reader','fin24_research.row_versions','SELECT'),
      has_table_privilege('fin24_reader','fin24_research.shadow_pointer','UPDATE')" > "$dest/privileges"
   test "$(cat "$dest/privileges")" = 'ashare_test|t|f|t|f|f'
+  if [[ "$display" == t ]]; then
+    docker exec "$server" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d ashare_test -c \
+      "SELECT has_table_privilege('fin24_reader','fin24_display.display_rows','SELECT'),has_table_privilege('fin24_reader','fin24_display.display_current_listed','SELECT'),has_table_privilege('fin24_reader','fin24_display.finance_versions','SELECT'),has_table_privilege('fin24_reader','fin24_display.market_versions','SELECT'),has_table_privilege('fin24_reader','fin24_display.pointer','UPDATE')" > "$dest/display-privileges"
+    test "$(cat "$dest/display-privileges")" = 't|t|f|f|f'
+  fi
 }
 echo "===== SOURCE LOGICAL FINGERPRINT ====="
 fingerprint "$PG" "$OUT/source-before"
