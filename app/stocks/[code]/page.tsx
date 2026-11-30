@@ -2,6 +2,8 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowLeft, CalendarClock, FileCheck2, TrendingUp, AlertTriangle } from "lucide-react";
 import { stockDetail, companyOverview } from "@/lib/data";
+import {shadowDetail} from "@/lib/fin24-shadow";
+import {ShadowFinancialPanel} from "@/components/fin24-shadow-panel";
 import { fixed, pct, moneyCny, stateLabel, signalLabel, flagLabel } from "@/lib/format";
 import { evaluateFundamentalReview, severityLabel, priorityLabel } from "@/lib/review";
 import MarketChart from "@/components/market-chart";
@@ -19,7 +21,7 @@ function Facts({rows}:{rows:[string,string][]}){return <dl className="detail-lis
 export default async function StockPage({params}: Props) {
   const {code}=await params;
   if(!/^\d{6}\.(SH|SZ|BJ)$/.test(code))return <main className="page-container"><Empty title="无效股票代码" detail="请输入有效的证券代码。"/></main>;
-  const [company,{stock,prices,recent}]=await Promise.all([companyOverview(code),stockDetail(code)]);
+  const [company,{stock,prices,recent},shadow]=await Promise.all([companyOverview(code),stockDetail(code),shadowDetail(code)]);
   if(!company)return <main className="page-container"><Link className="back-link" href="/research"><ArrowLeft size={16}/> 返回行情研究</Link><div className="panel"><Empty title="未找到该证券" detail="股票档案暂无该证券。"/></div></main>;
   const {identity,overview:o}=company;
   const m=o.market,b=o.balance,i=o.income,c=o.cashflow;
@@ -96,7 +98,7 @@ export default async function StockPage({params}: Props) {
         <section className="panel"><h2>资产负债表</h2><p className="note">{date(b)}</p><Facts rows={[["总资产",moneyCny(b?.assets??null)],["总负债",moneyCny(b?.liabilities??null)],["所有者权益（含少数股东）",moneyCny(b?.equity??null)],["货币资金",moneyCny(b?.cash??null)],["资产负债率",pct(b?.leverage??null,1)]]}/></section>
         <section className="panel"><h2>利润表（累计）</h2><p className="note">{date(i)}</p><Facts rows={[["营业收入",moneyCny(i?.revenue??null)],["合并净利润",moneyCny(i?.profit??null)],["归母净利润",moneyCny(i?.parentProfit??null)]]}/></section>
         <section className="panel"><h2>现金流量表（累计）</h2><p className="note">{date(c)}</p><Facts rows={[["经营活动现金流量净额",moneyCny(c?.operatingCash??null)]]}/></section></div>
-        <FinancialHistory key={code} code={code}/></>},
+        <ShadowFinancialPanel detail={shadow}/><FinancialHistory key={code} code={code}/></>},
       {id:"valuation",label:"估值分析",content:<section className="panel"><h2>市场估值</h2><p className="note">行情日期：{m?.day??"—"}</p><Facts rows={[["总市值",moneyCny(m?.marketCap??null)],["市净率 PB",fixed(m?.pb??null)],["市盈率 PE（TTM）",fixed(m?.peTtm??null)],["市销率 PS（TTM）",fixed(m?.psTtm??null)],["股息率（TTM）",pct(m?.dividendYield??null,2)]]}/></section>},
       {id:"strategy",label:"策略分析",content:<ResearchTabs label="策略选择" tabs={strategies.map(s=>({id:s.id,label:s.name,content:s.id==="netnet_v1"?netnet:<section className="panel"><h2>{s.name}</h2><p className="muted">{strategyStatusLabel[s.status]} · 暂无个股策略结果</p><Link className="inline-link" href={"/strategies/"+s.id}>策略详情</Link></section>}))}/>},
       {id:"risk",label:"风险事项",content:<section className="panel"><h2>证券状态</h2><Facts rows={[["ST标识",o.isST?"是":"否"],["所属市场",o.marketType??"—"]]}/></section>},
