@@ -6,7 +6,7 @@ export function shadowFacts(d:ShadowDetail):[string,string][]{
   if(d.state!=="ready")return [];
   const m=d.row.metrics,v=d.row.market;
   return [
-    ["财务报告期",compactPeriod(d.row.period)],["行情日期",d.identity.marketDate],
+    ["财务报告期",compactPeriod(d.row.period)],["财务截止日",d.identity.asof],["行情日期",d.identity.marketDate],
     ["营业收入（累计）",moneyCny(m.revenue_ytd.value)],["归母净利润（累计）",moneyCny(m.parent_profit_ytd.value)],
     ["合并净利润（累计）",moneyCny(m.net_profit_ytd.value)],["经营现金流（累计）",moneyCny(m.operating_cashflow_ytd.value)],
     ["归母净利润（TTM）",moneyCny(m.parent_profit_ttm.value)],["资产负债率",pct(m.debt_to_assets.value,1)],
