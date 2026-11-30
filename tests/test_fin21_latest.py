@@ -242,6 +242,15 @@ class LatestTests(unittest.TestCase):
             cm,cr=lab.read_capture(path,s.digest(path))
             self.assertGreater(len(cr["stocks"]),0)
             self.assertGreater(len(cr["screen_results"]),0)
+            from scripts.fin24_next_session import capture_export
+            web=Path(tmp)/"website.csv"
+            cap=capture_export(path,s.digest(path),web)
+            self.assertEqual(cap["capture_sha256"],s.digest(path))
+            self.assertEqual(cap["website_export_sha256"],s.digest(web))
+            original=actual_execute((Path(__file__).resolve().parents[1]/"scripts/fin21_website_export.sql").read_text())
+            original_path=Path(tmp)/"original.csv";original_path.write_text(original+"\n")
+            self.assertEqual(website.read_website(web),website.read_website(original_path))
+
             with patch.object(sync,"execute",side_effect=lambda sql:actual_execute("SET ROLE fin24_owner;\n"+sql)):
                 sync.execute(lab.import_sql(cm,cr,s.digest(path)))
                 comparison=lab.compare_legacy(meta,rows,Path(__file__).resolve().parents[1]/"scripts/fin21_website_export.sql")
@@ -250,6 +259,15 @@ class LatestTests(unittest.TestCase):
                 self.assertGreater(comparison["cells"],0)
 
 
+
+    def test_fin24_next_session_date_gate(self):
+        from scripts.fin24_next_session import validate_dates
+        validate_dates("2026-11-30","2026-11-30","2026-11-27","2026-11-30")
+        for dates in (("2026-11-28","2026-11-30","2026-11-27","2026-11-30"),
+                      ("2026-11-30","2026-11-27","2026-11-27","2026-11-27"),
+                      ("2026-11-30","2026-11-30","2026-11-27","2026-11-27")):
+            with self.subTest(dates=dates),self.assertRaises(ValueError):
+                validate_dates(*dates)
 
     def test_reader_numeric_contract(self):
         for value,expected in [(None,None),(0,0),(Decimal("0.00"),0.0),
