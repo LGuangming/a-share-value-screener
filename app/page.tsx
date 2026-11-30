@@ -7,6 +7,8 @@ import { strategies } from "@/lib/strategies";
 import type { SummaryGroup } from "@/lib/strategy-summary";
 import ScreenerResults, { type ScreenTableRow } from "@/components/screener-results";
 import { latestSnapshot, screeningRowsStatus } from "@/lib/data";
+import {shadowScreen} from "@/lib/fin24-shadow";
+import {ShadowScreenPanel} from "@/components/fin24-shadow-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +22,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   // condition catalog, not re-labeled Net-Net candidates.
   const scan = snapshot ? await screeningRowsStatus(snapshot.trade_date, "netnet_v1") : { rows: [], error: null };
   const rows = scan.rows;
+  const shadow = snapshot&&!scan.error?await shadowScreen(snapshot.trade_date):{state:"disabled" as const};
   const groups: SummaryGroup[] = await Promise.all(strategies.map(async (strategy): Promise<SummaryGroup> => {
     if(strategy.status !== "live") return {id:strategy.id,name:strategy.name,state:"unpublished",rows:[]};
     if(!snapshot) return {id:strategy.id,name:strategy.name,state:error?"error":"unpublished",rows:[]};
@@ -57,6 +60,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <h2>筛选结果暂不可用</h2>
           <p className="note">筛选结果读取失败，请稍后重试。</p>
         </section>}
+      <ShadowScreenPanel screen={shadow} legacyRows={rows}/>
     </StrategySwitch>
   </main>;
 }
