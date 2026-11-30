@@ -182,8 +182,12 @@ jobs:
           python -m unittest discover -s tests -p test_fin19_quality.py -v
       - name: FIN20 full Parquet snapshot and restoration fixture
         run: python -m unittest discover -s tests -p test_fin20_archive.py -v
-      - name: FIN21 published snapshot latest financial research fixture
-        run: python -m unittest discover -s tests -p test_fin21_latest.py -v
+      - name: FIN21 published snapshot and FIN24-B PostgreSQL shadow integration fixture
+        env:
+          FIN24_DB_URL: postgresql://fixture_admin:fixture_only@127.0.0.1:5432/ashare_test
+        run: |
+          psql --version
+          python -m unittest discover -s tests -p test_fin21_latest.py -v
       - name: FIN21-H read-only PostgreSQL export fixture
         env:
           FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
