@@ -207,6 +207,41 @@ class LatestTests(unittest.TestCase):
                 lab.read_capture(path,"0"*64)
 
 
+        # Same disposable CI database, restricted test identity for lab guard.
+        from unittest.mock import patch
+        actual_execute=sync.execute
+        actual_execute("""CREATE ROLE fin24_owner NOLOGIN;
+          CREATE SCHEMA fin24_lab;
+          CREATE TABLE fin24_lab.identity(singleton boolean PRIMARY KEY,purpose text,legacy_capture jsonb);
+          INSERT INTO fin24_lab.identity VALUES(true,'fin24-shadow-isolated-v1',NULL);
+          GRANT USAGE ON SCHEMA fin24_lab,fin24_research,public TO fin24_owner;
+          GRANT SELECT,UPDATE ON fin24_lab.identity TO fin24_owner;
+          GRANT SELECT ON fin24_research.shadow_rows,fin24_research.snapshots,fin24_research.shadow_events,fin24_research.shadow_pointer TO fin24_owner;
+          GRANT SELECT,INSERT ON fin24_research.row_versions,fin24_research.snapshot_members TO fin24_owner;
+          GRANT INSERT ON fin24_research.snapshots,fin24_research.shadow_events TO fin24_owner;
+          GRANT UPDATE ON fin24_research.shadow_pointer TO fin24_owner;
+          GRANT USAGE ON ALL SEQUENCES IN SCHEMA fin24_research TO fin24_owner;""")
+        with patch.object(sync,"execute",side_effect=lambda sql:actual_execute("SET ROLE fin24_owner;\n"+sql)):
+            parity=lab.verify_shadow(meta,rows)
+            self.assertEqual(parity["codes"],2)
+            self.assertEqual(parity["metrics"],56)
+            result=lab.stage_approved(meta,rows,sid,True)
+            self.assertEqual(result["stage"]["new_row_versions"],0)
+            self.assertEqual(result["active_after"],sid)
+            with self.assertRaises(RuntimeError):
+                lab.stage_approved(meta,rows,"none",False)
+            retention=lab.storage_report(20)
+            self.assertEqual(retention["snapshot_count"],2)
+            self.assertEqual(retention["prune_candidates"],[])
+        # The CI database is disposed after the job. No production role changes.
+        capture=actual_execute((Path(__file__).resolve().parents[1]/"scripts/fin24_legacy_capture.sql").read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"legacy.jsonl";path.write_text(capture+"\n")
+            cm,cr=lab.read_capture(path,s.digest(path))
+            self.assertGreater(len(cr["stocks"]),0)
+            self.assertGreater(len(cr["screen_results"]),0)
+
+
     def test_reader_numeric_contract(self):
         for value,expected in [(None,None),(0,0),(Decimal("0.00"),0.0),
                                (Decimal("1234567890123.45"),1234567890123.45),
