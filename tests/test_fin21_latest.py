@@ -89,6 +89,61 @@ class LatestTests(unittest.TestCase):
                 self.assertEqual(con.execute("SELECT count(*) FROM "+read("statement_versions")).fetchone()[0],2)
                 self.assertEqual(con.execute("SELECT count(*) FROM "+read("financial_statements")).fetchone()[0],6)
                 self.assertEqual(con.execute("SELECT count(*) FROM "+read("strategy_inputs")+" WHERE eligibility_certified").fetchone()[0],0)
+            from scripts import fin24_daily_readiness as readiness
+            from scripts import fin24_market_preview as preview
+            from scripts import fin24_finance_refresh as refresh
+            status=readiness.inspect(snap,approve,new,raw,"2026-11-27")
+            self.assertEqual(status["decision"],"REUSE_PINNED_FIN20")
+            self.assertEqual(status["market"]["status"],"VERIFIED")
+            self.assertEqual(status["old_raw_delta"]["added"],[])
+            with self.assertRaises(ValueError):
+                refresh.validate_additions(status,raw)
+            late=readiness.inspect(snap,approve,new,raw,"2026-11-30")
+            self.assertEqual(late["decision"],"FINANCE_CUTOFF_OLDER")
+            self.assertEqual(late["market"]["status"],"NOT_READY")
+            # Same-day market preview must reproduce all market-dependent values.
+            prev=root/"preview-same"
+            preview.build(out,s.digest(out/"manifest.json"),raw,"2026-11-27",prev)
+            with closing(a.connection()) as con:
+                cols="code,market_date,period,market_status,has_price,has_daily_basic,report_age_days,"+",".join(reader.MARKET_FIELDS)
+                one="SELECT "+cols+" FROM read_parquet(?)"
+                self.assertEqual(con.execute(one+" ORDER BY code",[str(prev/"market_preview.parquet")]).fetchall(),
+                                 con.execute(one+" ORDER BY code",[str(out/"valuation_metrics.parquet")]).fetchall())
+            daily(raw,"20261130")
+            late=readiness.inspect(snap,approve,new,raw,"2026-11-30")
+            self.assertEqual(late["market"]["status"],"VERIFIED")
+            self.assertEqual(late["decision"],"FINANCE_CUTOFF_OLDER")
+            later=root/"preview-later"
+            p=preview.build(out,s.digest(out/"manifest.json"),raw,"2026-11-30",later)
+            self.assertEqual((p["financial_cutoff"],p["market_date"]),("2026-11-28","2026-11-30"))
+            self.assertFalse(p["eligible_for_fin24_activation"])
+            with self.assertRaises(ValueError):
+                acceptance.load(later,s.digest(later/"manifest.json"))
+            # Added raw evidence is independently pinned, never a new cutoff by itself.
+            import shutil
+            source=next((raw/"financial/income").glob("*.jsonl.gz"))
+            newfile=source.with_name("new.jsonl.gz")
+            shutil.copyfile(source,newfile)
+            marker=source.with_name(source.name.replace(".jsonl.gz",".manifest.json"))
+            added=json.loads(marker.read_text())
+            added["captured_at_utc"]="2026-11-30T00:00:00+00:00"
+            newmarker=newfile.with_name("new.manifest.json")
+            newmarker.write_text(json.dumps(added))
+            changed=readiness.inspect(snap,approve,new,raw,"2026-11-30")
+            self.assertEqual(changed["decision"],"NEW_RAW_FILES_REVIEW")
+            self.assertEqual(len(changed["added_raw_evidence"]),2)
+            added["captured_at_utc"]="2026-11-29T00:00:00+00:00"
+            newmarker.write_text(json.dumps(added))
+            oldcapture=readiness.inspect(snap,approve,new,raw,"2026-11-30")
+            self.assertNotEqual(oldcapture["raw_inventory_sha256"],changed["raw_inventory_sha256"])
+            with self.assertRaises(ValueError):
+                refresh.validate_additions(oldcapture,raw)
+            newfile.unlink();newmarker.unlink()
+            # Immutable source metadata drift blocks rather than silently replacing old source.
+            original=marker.read_bytes();marker.write_bytes(original+b" ")
+            drift=readiness.inspect(snap,approve,new,raw,"2026-11-30")
+            self.assertEqual(drift["decision"],"BLOCK_SOURCE_CHANGE")
+            marker.write_bytes(original)
             reference=root/"reference"
             latest.build(snap,raw,approve,reference,optimized=False)
             acceptance.compare(reference,out,s.digest(reference/"manifest.json"),s.digest(out/"manifest.json"))
