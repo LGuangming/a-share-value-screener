@@ -231,7 +231,7 @@ jobs:
       - name: FIN24-D lab scripts syntax and isolation checks
         run: |
           for f in scripts/fin24_lab_vps.sh scripts/fin24_lab_loopback.sh scripts/fin24_lab_backup.sh scripts/fin24_lab_timer.sh; do bash -n "$f"; done
-          python -m py_compile scripts/fin24_lab.py scripts/fin24_lab_http.py scripts/fin24_lab_update.py scripts/fin24_next_session.py scripts/fin24_daily_readiness.py scripts/fin24_market_preview.py scripts/fin24_finance_refresh.py scripts/fin24_financial_capture.py scripts/fin24_daily_capture_contract.py scripts/fin24_metric_delta.py scripts/fin24_split_storage_proof.py scripts/fin24_display_lab.py
+          python -m py_compile scripts/fin24_lab.py scripts/fin24_lab_http.py scripts/fin24_lab_update.py scripts/fin24_next_session.py scripts/fin24_daily_readiness.py scripts/fin24_market_preview.py scripts/fin24_finance_refresh.py scripts/fin24_financial_capture.py scripts/fin24_daily_capture_contract.py scripts/fin24_metric_delta.py scripts/fin24_split_storage_proof.py scripts/fin24_display_lab.py scripts/fin24_dual_sync.py
       - name: FIN24-C shadow website reader and restricted PostgreSQL integration
         env:
           FIN24_DB_URL: postgresql://fixture_admin:fixture_only@127.0.0.1:5432/ashare_test
