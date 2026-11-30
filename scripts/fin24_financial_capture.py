@@ -211,11 +211,13 @@ def seal(work,approval):
     c.identity(doc)
     digest=write(stage/"commit.json",doc)
     stage.rename(final)
-    return {"status":"SEALED_REVIEW_REQUIRED","commit_sha256":digest,"files":{k:v["rows"] for k,v in files.items()},"tasks":len(tasks)}
+    return {"status":"SEALED_REVIEW_REQUIRED" if any(files[k]["rows"] for k in c.KINDS[:-1]) else "DISCLOSURE_ONLY_NO_FINANCE_CHANGE",
+        "commit_sha256":digest,"files":{k:v["rows"] for k,v in files.items()},"tasks":len(tasks)}
 
 def publish(root,work,approval):
     stage=work/"sealed";doc=pinned(stage/"commit.json",approval)
     relative=c.identity(doc)
+    c.require(any(doc["files"][k]["rows"] for k in c.KINDS[:-1]),"disclosure-only evidence stays staged; no finance rebuild")
     plan,observations=load_plan(work,doc["plan_sha256"])
     c.require(plan==doc["plan"] and len(doc["tasks"])==len(plan["tasks"]),"plan mismatch")
     groups={k:[] for k in c.KINDS}
