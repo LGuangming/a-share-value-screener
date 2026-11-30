@@ -49,11 +49,11 @@ function compactDate(v:unknown){
 function keys(o:Record<string,unknown>,expected:readonly string[]){
   return Object.keys(o).length===expected.length&&expected.every(k=>Object.prototype.hasOwnProperty.call(o,k));
 }
-export function parseFinancialSnapshot(input:unknown,sourceSha:string):UnifiedFinancialSnapshot{
+export function parseFinancialSnapshot(input:unknown,sourceSha:string,allowIndependentMarketDate=false):UnifiedFinancialSnapshot{
   const s=obj(input);
   requireValue(SHA.test(sourceSha)&&s.fin21_manifest_sha256===sourceSha,"source identity mismatch");
   requireValue(s.schema==="fin24-financial-reader-v1"&&s.pit_certified===false&&s.production_published===false,"unsupported snapshot state");
-  requireValue(date(s.asof)&&date(s.market_date)&&s.market_date<=s.asof&&text(s.formula_version),"invalid snapshot dates/version");
+  requireValue(date(s.asof)&&date(s.market_date)&&(allowIndependentMarketDate||s.market_date<=s.asof)&&text(s.formula_version),"invalid snapshot dates/version");
   requireValue(count(s.codes)&&s.codes>0&&Array.isArray(s.rows)&&s.rows.length===s.codes,"code count mismatch");
   const seen=new Set<string>();
   for(const item of s.rows){
