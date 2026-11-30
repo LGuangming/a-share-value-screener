@@ -36,8 +36,14 @@ def run(descriptor,approval,root):
     current=s.execute(lab.guarded("SELECT snapshot_id FROM fin24_research.shadow_pointer WHERE singleton;")) or "none"
     if d["activate_shadow"] and current==meta["snapshot_id"]:
         return {"action":"already_active","snapshot_id":current,"parity":lab.verify_shadow(meta,rows),"production_published":False}
+    comparison=None
+    if d["activate_shadow"]:
+        # Require the lab clone to have been refreshed from same-day legacy evidence.
+        comparison=lab.compare_legacy(meta,rows,Path(__file__).with_name("fin21_website_export.sql"))
+        require(comparison["comparison_pass"] is True,"legacy comparison gate failed")
     result=lab.stage_approved(meta,rows,d["expected_current"],d["activate_shadow"])
-    return {"action":"approved_update","descriptor_sha":digest,"result":result,"retention":lab.storage_report(20),"production_published":False}
+    return {"action":"approved_update","descriptor_sha":digest,"result":result,
+        "legacy_comparison":comparison,"retention":lab.storage_report(20),"production_published":False}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
