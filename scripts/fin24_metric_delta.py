@@ -30,14 +30,17 @@ TABLES=("field_groups","period_selection","metrics","provider_checks")
 
 def open_ledger(root,approval):
     s.pinned(root/"manifest.json",approval)
-    return q.open_verified(root,"financial.sqlite3","ledger_sha256","ledger_bytes",
+    db,doc,hashes=q.open_verified(root,"financial.sqlite3","ledger_sha256","ledger_bytes",
                            "standardized_staging_not_pit_certified",2)
+    if hashes[str(root/"manifest.json")]!=approval:
+        db.close();raise ValueError("ledger manifest changed after approval")
+    return db,doc,hashes
 
 def open_metrics(root,approval,ledger,ledger_sha):
     s.pinned(root/"manifest.json",approval)
     db,doc,hashes=q.open_verified(root,"metrics.sqlite3","metrics_sha256","metrics_bytes",
                                  "financial_metrics_research_not_pit_certified",1)
-    if (doc["input_ledger_sha256"]!=ledger["ledger_sha256"] or
+    if (hashes[str(root/"manifest.json")]!=approval or doc["input_ledger_sha256"]!=ledger["ledger_sha256"] or
         doc["input_manifest_sha256"]!=ledger_sha or doc["asof"]!=ledger["asof"] or doc["formula_version"]!=m.VERSION):
         db.close()
         raise ValueError("baseline metric provenance mismatch")
@@ -56,7 +59,7 @@ def fingerprints(db,cutoff):
         FROM versions WHERE api IN ('balancesheet','income','cashflow') AND report_type='1'
         AND period>='20180101' AND period<=? ORDER BY code,api,period,comp_type,end_type,candidate_date,id""",(cutoff,)):
         if row[0] in hashes:
-            hashes[row[0]].update(s.canonical(row).encode()+b"\n")
+            hashes[row[0]].update(s.canonical([*row,bool(row[5] and row[5]>cutoff)]).encode()+b"\n")
     return {c:h.hexdigest() for c,h in hashes.items()}
 
 def partitions(before,after):
@@ -69,13 +72,14 @@ def normalized(db,code,table):
     Compare exact natural group identities, never erase raw version IDs.
     """
     groups={r[0]:list(r[1:]) for r in db.execute(
-        "SELECT id,api,code,period,comp_type,end_type,candidate_date FROM field_groups WHERE code=?",(code,))}
+        "SELECT id,api,code,period,comp_type,end_type,candidate_date FROM field_groups WHERE api IN ('balancesheet','income','cashflow') AND code=?",(code,))}
     def walk(obj):
         if isinstance(obj,list):return [walk(x) for x in obj]
         if isinstance(obj,dict):
             return {k:(groups[v] if v is not None else None) if k in ("group_id","provider_group_id") else walk(v) for k,v in obj.items()}
         return obj
-    cursor=db.execute("SELECT * FROM "+table+" WHERE code=?",(code,))
+    clause=" AND api IN ('balancesheet','income','cashflow')" if table in ("field_groups","period_selection") else ""
+    cursor=db.execute("SELECT * FROM "+table+" WHERE code=?"+clause,(code,))
     cols=[x[0] for x in cursor.description]
     result=[]
     for row in cursor:
