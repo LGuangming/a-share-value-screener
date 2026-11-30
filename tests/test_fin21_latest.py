@@ -301,6 +301,43 @@ class LatestTests(unittest.TestCase):
             retention=lab.storage_report(20)
             self.assertEqual(retention["snapshot_count"],2)
             self.assertEqual(retention["prune_candidates"],[])
+        # D7: distinct display schema; the old pointer must never change.
+        from scripts import fin24_display_lab as display
+        with self.assertRaises(RuntimeError):
+            display.initialize()
+        actual_execute("GRANT CREATE ON DATABASE ashare_test TO fin24_owner; CREATE ROLE fin24_reader NOLOGIN;")
+        def fixture_display_meta(day):
+            body={"source_sha":meta["source_sha"],"asof":meta["asof"],"market_date":day,
+                  "formula_version":meta["formula_version"],"codes":len(rows),"production_published":False}
+            return {**body,"snapshot_id":sync.sha(sync.canonical(body).encode())}
+        d0=fixture_display_meta("2026-11-27");d1=fixture_display_meta("2026-11-30")
+        newer=[]
+        for code,_,p in rows:
+            row=json.loads(json.dumps(p))
+            row["market"]["date"]="2026-11-30"
+            newer.append((code,sync.sha(sync.canonical(row).encode()),row))
+        with patch.object(sync,"execute",side_effect=lambda sql:actual_execute("SET ROLE fin24_owner;\n"+sql)):
+            display.initialize()
+            first=json.loads(sync.execute(display.stage_sql(d0,rows)))
+            second=json.loads(sync.execute(display.stage_sql(d1,newer)))
+            self.assertEqual(first["finance_reused"],0)
+            self.assertEqual(second["finance_reused"],2)
+            self.assertEqual(second["market_reused"],0)
+            self.assertEqual(display.verify(d1,newer),2)
+            with self.assertRaises(RuntimeError):
+                sync.execute(display.switch_sql(d0,"none","activate","f"*64))
+            # Synthetic capture identities exercise the SQL gate only; actual
+            # same-day comparison is separately tested and required by CLI.
+            for d,expected,rr in [(d0,"none",rows),(d1,d0["snapshot_id"],newer)]:
+                sync.execute(lab.guarded("UPDATE fin24_lab.identity SET legacy_capture="+
+                    sync.canonical({"capture_sha":"f"*64,"scan_date":d["market_date"]}).join(["'","'::jsonb"])+" WHERE singleton;"))
+                sync.execute(display.switch_sql(d,expected,"activate","f"*64))
+                self.assertEqual(display.verify(d,rr,True),2)
+            with self.assertRaises(RuntimeError):
+                sync.execute(display.switch_sql(d0,"none","rollback"))
+            sync.execute(display.switch_sql(d0,d1["snapshot_id"],"rollback"))
+            self.assertEqual(display.verify(d0,rows,True),2)
+            self.assertEqual(sync.execute(lab.guarded("SELECT snapshot_id FROM fin24_research.shadow_pointer WHERE singleton;")),sid)
         # The CI database is disposed after the job. No production role changes.
         capture=actual_execute((Path(__file__).resolve().parents[1]/"scripts/fin24_legacy_capture.sql").read_text())
         with tempfile.TemporaryDirectory() as tmp:
