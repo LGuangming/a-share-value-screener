@@ -234,6 +234,27 @@ def sources(weekend, old):
             raise ValueError("unsupported disclosure manifest: "+str(mp))
         yield "old_disclosure","disclosure_date",path,m["compressed_bytes"],m["sha256"],mp,mh,m["rows"],m["rows"]
 
+    # Daily financial capture batches are consumed only after their commit
+    # marker has been published last. Uncommitted payloads are invisible.
+    try:
+        from . import fin24_daily_capture_contract as capture
+    except ImportError:
+        import fin24_daily_capture_contract as capture
+    for mp in sorted((old/capture.ROOT).glob("day=*/batch=*/commit.json")):
+        if mp.resolve()!=mp or mp.is_symlink():
+            raise ValueError("unsafe daily financial commit")
+        mh=digest(mp)
+        doc=json.loads(mp.read_text(encoding="utf-8"))
+        relative=capture.validate_commit(mp,doc)
+        if mp.parent!=old/relative:
+            raise ValueError("unexpected daily financial path")
+        for api,info in sorted(doc["files"].items()):
+            path=mp.parent/info["file"]
+            if path.resolve()!=path:
+                raise ValueError("unsafe daily financial payload")
+            check_file(path,info["bytes"],info["sha256"])
+            yield "daily",api,path,info["bytes"],info["sha256"],mp,mh,info["rows"],info["rows"]
+
 
 def read_source(db, spec, asof):
     source_class,api,path,size,checksum,mp,mh,expected_lines,expected_rows = spec
@@ -242,6 +263,10 @@ def read_source(db, spec, asof):
                      (source_class,api,str(path),checksum,size,mh)).lastrowid
     accepted = excluded = lines = populated = expanded = 0
     field_counts = Counter()
+    if source_class == "daily":
+        daily_meta=json.loads(mp.read_text(encoding="utf-8"))
+        if date.fromisoformat(daily_meta["capture_date"])>asof:
+            raise ValueError("daily financial source observed after ledger cutoff")
     old_disclosure = source_class == "old_disclosure"
     old_meta = json.loads(mp.read_text(encoding="utf-8")) if old_disclosure else None
     with gzip.open(path,"rt",encoding="utf-8") as f:
