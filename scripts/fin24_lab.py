@@ -55,27 +55,27 @@ def read_capture(path,approval):
         require(t in TABLES and set(p)==set(TABLES[t]),"unexpected capture schema")
         k=tuple(p[c] for c in KEYS[t])
         require(k not in seen[t] and all(x is not None for x in k),"duplicate capture key")
-        seen[t].add(k);rows[t].append(p)
+        seen[t].add(k);rows[t].append((p,line.decode('utf-8')))
     require(meta is not None and rows["stocks"] and rows["job_runs"] and rows["screen_results"],"incomplete legacy capture")
-    codes={r["ts_code"] for r in rows["stocks"]}
+    codes={r["ts_code"] for r,_ in rows["stocks"]}
     require(all(re.fullmatch(s.CODE_PATTERN,c) for c in codes),"non-mainboard capture")
     for t in TABLES:
         if t!="job_runs":
-            require(all(r["ts_code"] in codes for r in rows[t]),"capture foreign code")
-    require(all(r["trade_date"]==meta["scan_date"] for r in rows["screen_results"]),"mixed scan date")
+            require(all(r["ts_code"] in codes for r,_ in rows[t]),"capture foreign code")
+    require(all(r["trade_date"]==meta["scan_date"] for r,_ in rows["screen_results"]),"mixed scan date")
     return meta,rows
 
 def import_sql(meta,rows,approval):
     # Replace only the lab's bounded legacy clone. Shadow tables are untouched.
     sql=s.BEGIN+GUARD+"""TRUNCATE public.screen_results,public.financial_reports,public.price_history,
- public.daily_prices,public.job_runs,public.stocks;
+ public.daily_prices,public.job_runs,public.financial_fetch_log,public.stocks;
 """
     for t,cols in TABLES.items():
         names=",".join(cols)
         sql+="CREATE TEMP TABLE incoming_"+t+"(payload jsonb NOT NULL);\n"
         sql+="COPY pg_temp.incoming_"+t+" FROM STDIN WITH (FORMAT csv);\n"
-        sql+=s.copy_csv((s.canonical(r),) for r in rows[t])
-        sql+=f"INSERT INTO public.{t}({names}) SELECT "+",".join("r."+c for c in cols)+f" FROM pg_temp.incoming_{t} i CROSS JOIN LATERAL jsonb_populate_record(NULL::public.{t},i.payload) r;\n"
+        sql+=s.copy_csv((raw,) for _,raw in rows[t])
+        sql+=f"INSERT INTO public.{t}({names}) SELECT "+",".join("r."+c for c in cols)+f" FROM pg_temp.incoming_{t} i CROSS JOIN LATERAL jsonb_populate_record(NULL::public.{t},i.payload->\'row\') r;\n"
     m=s.canonical({"capture_sha":approval,**meta,"counts":{t:len(v) for t,v in rows.items()}})
     sql+="CREATE TEMP TABLE incoming_capture(payload jsonb);\nCOPY pg_temp.incoming_capture FROM STDIN WITH (FORMAT csv);\n"+s.copy_csv([(m,)])
     sql+="UPDATE fin24_lab.identity SET legacy_capture=(SELECT payload FROM pg_temp.incoming_capture) WHERE singleton;\nCOMMIT;\n"
