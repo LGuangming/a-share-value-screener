@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 from zoneinfo import ZoneInfo
 try:
     from . import fin24_daily_capture_contract as c
@@ -31,9 +32,15 @@ def sha(b):return hashlib.sha256(b).hexdigest()
 def write(path,obj):
     b=canonical(obj)+b"\n"
     # Atomic creation, no replacement of existing accepted evidence.
-    temp=path.with_name("."+path.name+".part")
-    with temp.open("xb") as f:f.write(b);f.flush();os.fsync(f.fileno())
-    os.link(temp,path);temp.unlink()
+    fd,tmp=tempfile.mkstemp(prefix=".capture-",dir=path.parent)
+    temp=Path(tmp)
+    try:
+        with os.fdopen(fd,"wb") as f:f.write(b);f.flush();os.fsync(f.fileno())
+        os.link(temp,path)
+        dfd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+        try:os.fsync(dfd)
+        finally:os.close(dfd)
+    finally:temp.unlink(missing_ok=True)
     return sha(b)
 def pinned(path,digest):
     c.require(c.SHA.fullmatch(digest) and path.is_file() and not path.is_symlink(),"invalid pinned file")
@@ -166,7 +173,7 @@ def seal(work,approval):
     plan,observations=load_plan(work,approval)
     asof=plan["config"]["asof"]
     c.require(iso(asof)==today(),"seal must occur on capture day")
-    stage=work/"sealed";stage.mkdir(mode=0o700)
+    final=work/"sealed";c.require(not final.exists(),"sealed batch already exists")
     grouped={api:[] for api in c.KINDS}
     grouped["disclosure_date"]=[r for p in sorted(observations) for r in observations[p]]
     tasks=[]
@@ -177,6 +184,7 @@ def seal(work,approval):
         c.require(datetime.fromisoformat(r["captured_at_utc"]).astimezone(CN).date()==iso(asof),"mixed capture day")
         grouped[t["api"]].extend(r["rows"])
         tasks.append({**t,"rows":len(r["rows"]),"response_sha256":sha(p.read_bytes()),"captured_at_utc":r["captured_at_utc"]})
+    stage=Path(tempfile.mkdtemp(prefix=".seal-",dir=work))
     files={}
     for api,rows in grouped.items():
         path=stage/(api+".jsonl.gz")
@@ -189,6 +197,7 @@ def seal(work,approval):
         "coverage_certified":False,"pit_certified":False,"production_published":False}
     c.identity(doc)
     digest=write(stage/"commit.json",doc)
+    stage.rename(final)
     return {"status":"SEALED_REVIEW_REQUIRED","commit_sha256":digest,"files":{k:v["rows"] for k,v in files.items()},"tasks":len(tasks)}
 
 def publish(root,work,approval):
