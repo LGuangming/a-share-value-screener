@@ -113,11 +113,15 @@ def compare(meta,rows):
     expected=sorted(c for c,_,p in rows if p["security"]["scope"]=="both_codes")
     actual=s.execute(lab.guarded("SELECT ts_code FROM public.stocks ORDER BY ts_code;")).splitlines()
     result["same_legacy_code_grid"]=actual==expected
-    result["comparison_pass"]=result["comparison_pass"] and result["same_legacy_code_grid"] and not result["counts"].get("website_ambiguous_latest",0)
+    cutoff=s.iso(meta["asof"])
+    result["legacy_reports_disclosed_after_financial_cutoff"]=int(s.execute(lab.guarded(
+        "SELECT count(*) FROM public.financial_reports WHERE report_type=\'1\' AND disclosed_at>\'"+cutoff+"\'::date;")))
+    result["comparison_pass"]=result["comparison_pass"] and result["same_legacy_code_grid"] and not result["counts"].get("website_ambiguous_latest",0) and result["legacy_reports_disclosed_after_financial_cutoff"]==0
     return result
 
 def switch_sql(meta,expected,reason,capture_sha=None):
     sid=meta["snapshot_id"]
+    s.iso(meta["market_date"])
     s.require(s.SHA.fullmatch(sid) and (expected=="none" or s.SHA.fullmatch(expected)),"invalid pointer identity")
     s.require(reason in ("activate","rollback"),"invalid switch reason")
     if reason=="activate":s.require(s.SHA.fullmatch(capture_sha or ""),"same-day comparison capture required")
