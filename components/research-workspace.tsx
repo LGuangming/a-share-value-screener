@@ -7,6 +7,7 @@ import {useResearchDetail,useStockSearch} from "@/components/research-data";
 import {WatchButton,useWatchlist} from "@/components/workspace-preferences";
 import {fixed,moneyCny,pct,signalLabel,stateLabel} from "@/lib/format";
 import type {WorkspaceStock,WorkspaceDetail} from "@/lib/workspace-types";
+import {ShadowFinancialPanel} from "@/components/fin24-shadow-panel";
 
 export function ResearchMetrics({detail,hits}:{detail:WorkspaceDetail;hits?:{id:string;name:string}[]}){
   const s=detail.stock;
@@ -16,6 +17,7 @@ export function ResearchMetrics({detail,hits}:{detail:WorkspaceDetail;hits?:{id:
     <div className="workspace-price">{fixed(detail.prices.at(-1)?.close??m?.close??null)}<small>元 · {detail.prices.at(-1)?.day??m?.day??"—"}</small></div>
     {hits!==undefined&&<><h3>命中策略</h3><div className="summary-hit-list">{hits.length?hits.map(h=><span key={h.id}>{h.name}</span>):<span className="muted">当前候选池未命中</span>}</div></>}
     <h3>通用估值与财务</h3><dl className="workspace-dl">{[["总市值",moneyCny(m?.marketCap??null)],["市净率",fixed(m?.pb??null)],["换手率",pct(m?.turnover??null,2)],["估值日期",m?.day??"—"],["资产负债率",pct(b?.leverage??null,1)],["营业收入",moneyCny(i?.revenue??null)],["归母净利润",moneyCny(i?.parentProfit??null)],["经营现金流",moneyCny(c?.operatingCash??null)],["利润表报告期",i?.period??"—"],["现金流报告期",c?.period??"—"]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+    {detail.shadow&&<ShadowFinancialPanel detail={detail.shadow} compact/>}
     {s&&<details><summary>Net-Net 策略摘要</summary><dl className="workspace-dl">{[["筛选日期",s.trade_date],["NCAV / 市值",pct(s.ncav_coverage,1)],["压力覆盖率",pct(s.stress_coverage,1)],["筛选状态",stateLabel(s.status)],["交易观察",signalLabel(s.signal)]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></details>}
     <Link className="inline-link" href={"/stocks/"+encodeURIComponent(detail.identity.ts_code)}>完整个股研究 <ArrowUpRight size={13}/></Link>
   </div>;
