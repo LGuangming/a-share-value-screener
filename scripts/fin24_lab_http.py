@@ -42,6 +42,17 @@ def run(args):
     env=dict(line.split("=",1) for line in args.web_env.read_text().splitlines() if line and not line.startswith("#"))
     password=env["SITE_ACCESS_PASSWORD"]
     meta,rows=s.prepare(args.reader,args.financial_sha,args.source_sha,args.diagnostics,args.diagnostics_sha,args.h_sha)
+    display_mode=bool(args.preview)
+    if display_mode:
+        try:
+            from . import fin24_display_lab as display
+        except ImportError:
+            import fin24_display_lab as display
+        found=None
+        for identity,payload in display.inputs(args):
+            if identity["snapshot_id"]==args.target:found=(identity,payload)
+        s.require(found is not None,"approved display target not found")
+        meta,rows=found
     expected={c:p for c,_,p in rows if p["security"]["scope"]=="both_codes"}
     coverage=s.read_csv(args.diagnostics/"coverage.csv",s.decode(s.pinned(args.diagnostics/"report.json",args.diagnostics_sha))["files"]["coverage.csv"])
     pe=s.read_csv(args.diagnostics/"pe_ttm.csv",s.decode(s.pinned(args.diagnostics/"report.json",args.diagnostics_sha))["files"]["pe_ttm.csv"])
@@ -73,6 +84,7 @@ def run(args):
             s.require(ident["snapshotId"]==meta["snapshot_id"] and ident["sourceSha"]==meta["source_sha"]
                 and ident["marketDate"]==meta["market_date"] and ident["asof"]==meta["asof"]
                 and ident["formulaVersion"]==meta["formula_version"],"API snapshot identity")
+            s.require((ident.get("displayMode")=="standardized")==display_mode,"API display mode mismatch")
             s.require(sh["row"]==expected[code],"API payload mismatch")
             return {"code":code,"ms":elapsed,"status":"pass"}
         except Exception as e:
@@ -90,7 +102,8 @@ def run(args):
         if path.startswith("/stocks/"): pages[path]["shadow_label_present"]="标准化财务".encode() in body
         if path=="/": pages[path]["shadow_label_present"]="标准化策略指标".encode() in body and "已发布候选覆盖".encode() in body
     failures=[r for r in results if r["status"]!="pass"]
-    out={"state":"fin24-d-http-acceptance","snapshot_id":meta["snapshot_id"],"sampled_codes":len(selected),
+    out={"state":"fin24-d-http-acceptance","snapshot_id":meta["snapshot_id"],
+        "display_mode":"standardized" if display_mode else "shadow","financial_cutoff":meta["asof"],"market_date":meta["market_date"],"sampled_codes":len(selected),
         "universe":len(codes),"report_gap_sampled":len(set(gap)&set(selected)),
         "provider_pe_gap_sampled":len(set(pe_gap)&set(selected)),"positive_profit_pe_gap_sampled":len(set(positive)&set(selected)),
         "workers":args.workers,"full_universe":args.full_universe,"elapsed_seconds":elapsed,"p50_ms":percentile(times,.5),"p95_ms":percentile(times,.95),
@@ -108,7 +121,9 @@ def main():
     p.add_argument("--full-universe",action="store_true");p.add_argument("--p95-limit-ms",type=float,default=500);p.add_argument("--max-limit-ms",type=float,default=5000)
     for k in ("reader","diagnostics","web-env","output"):p.add_argument("--"+k,type=Path,required=True)
     for k in ("financial-sha","source-sha","diagnostics-sha","h-sha"):p.add_argument("--"+k,required=True)
+    p.add_argument("--preview",type=Path);p.add_argument("--preview-sha");p.add_argument("--target")
     a=p.parse_args();s.require(not a.output.exists(),"output already exists")
+    s.require(bool(a.preview)==bool(a.preview_sha)==bool(a.target),"display test requires preview, hash and target")
     s.require(0<a.p95_limit_ms<=a.max_limit_ms<=25000,"invalid latency thresholds")
     out=run(a)
     with a.output.open("x") as f:json.dump(out,f,indent=2);f.write("\n")
