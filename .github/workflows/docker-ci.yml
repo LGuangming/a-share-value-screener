@@ -388,6 +388,29 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # FIN24-D test-only artifact; never publish to the production registry.
+      - name: Export exact accepted FIN24 shadow Web
+        if: success() && github.repository == 'LGuangming/a-share-value-screener' && github.ref == 'refs/heads/research/fin19-financial-standardization'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/fin24-shadow-web"
+          mkdir -p "$dir"
+          printf '%s\n' "$GITHUB_SHA" > "$dir/revision.txt"
+          docker image inspect ashare-web:ci --format '{{.Id}}' > "$dir/web-id.txt"
+          test "$(docker image inspect ashare-web:ci --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+          docker save -o "$dir/web.tar" ashare-web:ci
+          (cd "$dir"; sha256sum web.tar web-id.txt revision.txt > SHA256SUMS)
+      - name: Transfer accepted FIN24 shadow Web (test-only)
+        if: success() && github.repository == 'LGuangming/a-share-value-screener' && github.ref == 'refs/heads/research/fin19-financial-standardization'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fin24-shadow-web-${{ github.sha }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fin24-shadow-web/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
       # Transfer exact scanned images; the publishing job never rebuilds.
       - name: Save exact accepted production pair
         if: success() && github.repository == 'LGuangming/a-share-value-screener' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-production]')
