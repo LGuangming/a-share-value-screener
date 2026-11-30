@@ -146,6 +146,17 @@ class LatestTests(unittest.TestCase):
             with self.assertRaises((ValueError,FileNotFoundError)):
                 latest.build(snap,raw,approve,root/"bad")
 
+    def test_reader_numeric_contract(self):
+        for value,expected in [(None,None),(0,0),(Decimal("0.00"),0.0),
+                               (Decimal("1234567890123.45"),1234567890123.45),
+                               (Decimal("-2.125"),-2.125),(1.25,1.25)]:
+            self.assertEqual(reader.json_number(value),expected)
+        for value in (True,Decimal("NaN"),Decimal("Infinity"),float("inf"),
+                      Decimal("0.123456789012345678901"),2**53,Decimal(2**53),
+                      float(2**53),"100"):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                reader.json_number(value)
+
     def test_followup_hints_are_evidence_not_certification(self):
         d="2026-11-28"
         e=[(1,{"list_status":"L","list_date":"20200101"})]
