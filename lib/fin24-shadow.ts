@@ -68,7 +68,7 @@ const number=(v:unknown):number|null=>{
   need(v===null||(typeof v==="number"&&Number.isFinite(v)),"invalid numeric projection");return v as number|null;
 };
 const metricStatus=(v:unknown,n:number|null):string=>{
-  need(typeof v==="string"&&v.length>0&&((v==="ok")===(n!==null)),"invalid metric projection");return v;
+  need(typeof v==="string"&&v.length>0&&((v==="ok")===(n!==null)),"invalid metric projection status/value");return v;
 };
 export async function readShadowScreen(query:Query,day:string):Promise<ShadowScreen>{
   if(!iso(day))return {state:"date_mismatch"};
