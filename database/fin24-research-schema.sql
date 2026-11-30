@@ -42,8 +42,8 @@ CREATE OR REPLACE VIEW fin24_research.shadow_rows AS
         m.code,r.payload
  FROM fin24_research.shadow_pointer p
  JOIN fin24_research.snapshots s ON s.snapshot_id=p.snapshot_id
- JOIN fin24_research.snapshot_members m USING(snapshot_id)
- JOIN fin24_research.row_versions r USING(code,row_sha)
+ JOIN fin24_research.snapshot_members m ON m.snapshot_id=s.snapshot_id
+ JOIN fin24_research.row_versions r ON r.code=m.code AND r.row_sha=m.row_sha
  WHERE p.singleton;
 -- History and current listed evidence are deliberately separate. Never certify trade eligibility here.
 CREATE OR REPLACE VIEW fin24_research.shadow_current_listed AS
