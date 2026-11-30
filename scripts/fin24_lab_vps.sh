@@ -10,7 +10,7 @@ VOL=fin24-lab-pgdata
 LABEL=org.ashare.fin24.lab
 BASE=$(cd "$(dirname "$0")/.." && pwd)
 [[ $EUID == 0 ]] || { echo "Run as root"; exit 1; }
-[[ $# -ge 1 ]] || { echo "init | start-web IMAGE_ID REVISION [PORT] | status"; exit 1; }
+[[ $# -ge 1 ]] || { echo "init | start-web IMAGE_ID REVISION [PORT] [shadow|standardized] | status"; exit 1; }
 owned() {
   [[ "$(docker inspect --format '{{index .Config.Labels "org.ashare.fin24.lab"}}' "$1")" == isolated-v1 ]]
 }
@@ -88,10 +88,12 @@ SH
   echo "FIN24_LAB_INITIALIZED: $ROOT"
   ;;
 start-web)
-  [[ $# == 3 || $# == 4 ]]
+  [[ $# == 3 || $# == 4 || $# == 5 ]]
   ready
-  IMG=$2 REV=$3 PORT=3198
-  if [[ $# == 4 ]]; then PORT=$4; fi
+  IMG=$2 REV=$3 PORT=3198 MODE=shadow
+  if [[ $# -ge 4 ]]; then PORT=$4; fi
+  if [[ $# == 5 ]]; then MODE=$5; fi
+  [[ "$MODE" == shadow || "$MODE" == standardized ]]
   [[ $IMG =~ ^sha256:[a-f0-9]{64}$ && $REV =~ ^[a-f0-9]{40}$ && $PORT =~ ^[0-9]+$ ]]
   ((PORT >= 1024 && PORT <= 65535))
   [[ "$(docker image inspect --format '{{.Id}}' "$IMG")" == "$IMG" ]]
@@ -100,9 +102,10 @@ start-web)
   docker run -d --name "$WEB" --label "$LABEL=isolated-v1" --pull=never \
     --network "$NET" --publish "127.0.0.1:$PORT:3000" --memory 768m --cpus 1.5 \
     --user 10001:10010 --cap-drop ALL --security-opt no-new-privileges \
-    --env-file "$ROOT/web.env" --tmpfs /data/archive:ro,size=1m \
+    --env-file "$ROOT/web.env" --env "FIN24_READ_MODE=$MODE" --tmpfs /data/archive:ro,size=1m \
     "$IMG" /app/test-web-launch.cjs >/dev/null
   echo "FIN24_LAB_WEB: http://127.0.0.1:$PORT"
+  echo "FIN24_LAB_READ_MODE: $MODE"
   ;;
 status)
   [[ $# == 1 ]]
