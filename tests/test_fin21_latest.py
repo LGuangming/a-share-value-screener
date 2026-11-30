@@ -6,6 +6,7 @@ from datetime import date
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ from scripts import fin21_acceptance as acceptance
 from scripts import fin21_website_reconcile as website
 from scripts import fin21_followup as followup
 from scripts import fin24_financial_reader as reader
+from scripts import fin24_postgres_sync as sync
 import test_fin19_standardize as fixture
 
 
@@ -129,6 +131,16 @@ class LatestTests(unittest.TestCase):
             self.assertEqual(data["rows"][1]["metrics"]["ncav"]["value"],None)
             self.assertEqual(data["rows"][1]["metrics"]["ncav"]["status"],"no_observed_financial_period")
             self.assertEqual(manifest["files"]["financial.json"]["sha256"],s.digest(projection/"financial.json"))
+            fsha=manifest["files"]["financial.json"]["sha256"]
+            dsha=s.digest(root/"followup/report.json")
+            meta,rows=sync.prepare(projection,fsha,s.digest(out/"manifest.json"),root/"followup",dsha,sha)
+            self.assertEqual(len(rows),2)
+            self.assertEqual(meta["review_counts"].get("legacy_pe_missing",0),0)
+            self.assertEqual(rows[0][2]["metrics"]["ncav"]["value"],40.0)
+            with self.assertRaises(ValueError):
+                sync.prepare(projection,"0"*64,s.digest(out/"manifest.json"),root/"followup",dsha,sha)
+            if os.environ.get("FIN24_DB_URL"):
+                self.verify_postgres_sync(meta,rows)
             with self.assertRaises(ValueError):
                 reader.build(out,s.digest(out/"manifest.json"),projection)
             with self.assertRaises(ValueError):
@@ -145,6 +157,43 @@ class LatestTests(unittest.TestCase):
             marker.write_text("{}")
             with self.assertRaises((ValueError,FileNotFoundError)):
                 latest.build(snap,raw,approve,root/"bad")
+
+    def verify_postgres_sync(self,meta,rows):
+        from urllib.parse import urlsplit
+        u=urlsplit(os.environ["FIN24_DB_URL"])
+        self.assertEqual((u.hostname,u.path,u.username),("127.0.0.1","/ashare_test","fixture_admin"))
+        sync.execute((Path(__file__).resolve().parents[1]/"database/fin24-research-schema.sql").read_text())
+        first=json.loads(sync.execute(sync.stage_sql(meta,rows)))
+        self.assertEqual(first["new_row_versions"],2)
+        self.assertIsNone(first["active_shadow_snapshot"])
+        again=json.loads(sync.execute(sync.stage_sql(meta,rows)))
+        self.assertEqual((again["new_row_versions"],again["reused_row_versions"]),(0,2))
+        sid=meta["snapshot_id"]
+        sync.execute(sync.switch_sql(sid,"none","activate"))
+        self.assertEqual(sync.execute("SELECT count(*) FROM fin24_research.shadow_financial_metrics;"),"56")
+        self.assertEqual(sync.execute("SELECT count(*) FROM fin24_research.shadow_current_listed;"),"0")
+        self.assertEqual(sync.execute("SELECT value FROM fin24_research.shadow_financial_metrics WHERE code='000001.SZ' AND metric='ncav';"),"40.0")
+        # Simulated next snapshot: one immutable row reused, one revised.
+        changed=json.loads(json.dumps(rows[0][2]))
+        changed["metrics"]["ncav"]["value"]=41.0
+        delta=[(rows[0][0],sync.sha(sync.canonical(changed).encode()),changed),rows[1]]
+        next_meta={**meta,"financial_sha":"f"*64}
+        next_meta.pop("snapshot_id")
+        next_meta={"snapshot_id":sync.sha(sync.canonical(next_meta).encode()),**next_meta}
+        next_id=next_meta["snapshot_id"]
+        result=json.loads(sync.execute(sync.stage_sql(next_meta,delta)))
+        self.assertEqual((result["new_row_versions"],result["reused_row_versions"]),(1,1))
+        self.assertEqual(result["active_shadow_snapshot"],sid)
+        with self.assertRaises(RuntimeError):
+            sync.execute(sync.switch_sql(next_id,"none","activate"))
+        with self.assertRaises(RuntimeError):
+            sync.execute(sync.stage_sql(next_meta,rows))
+        self.assertEqual(sync.execute("SELECT count(*) FROM fin24_research.row_versions;"),"3")
+        sync.execute(sync.switch_sql(next_id,sid,"activate"))
+        self.assertEqual(sync.execute("SELECT value FROM fin24_research.shadow_financial_metrics WHERE code='000001.SZ' AND metric='ncav';"),"41.0")
+        sync.execute(sync.switch_sql(sid,next_id,"rollback"))
+        self.assertEqual(sync.execute("SELECT value FROM fin24_research.shadow_financial_metrics WHERE code='000001.SZ' AND metric='ncav';"),"40.0")
+        self.assertEqual(sync.execute("SELECT count(*) FROM fin24_research.shadow_events;"),"3")
 
     def test_reader_numeric_contract(self):
         for value,expected in [(None,None),(0,0),(Decimal("0.00"),0.0),
