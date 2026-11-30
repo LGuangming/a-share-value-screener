@@ -194,6 +194,18 @@ class LatestTests(unittest.TestCase):
         sync.execute(sync.switch_sql(sid,next_id,"rollback"))
         self.assertEqual(sync.execute("SELECT value FROM fin24_research.shadow_financial_metrics WHERE code='000001.SZ' AND metric='ncav';"),"40.0")
         self.assertEqual(sync.execute("SELECT count(*) FROM fin24_research.shadow_events;"),"3")
+        # FIN24-D read-only rejection gate in this disposable CI database.
+        from scripts import fin24_lab as lab
+        with self.assertRaises(RuntimeError):
+            lab.storage_report(20)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"legacy.jsonl"
+            path.write_text('{"table":"capture","row":{"schema":"fin24-d-legacy-v1","observed_at":"2026-11-28T00:00:00Z","scan_date":"2026-11-27"}}\\n')
+            with self.assertRaises(ValueError):
+                lab.read_capture(path,s.digest(path))
+            with self.assertRaises(ValueError):
+                lab.read_capture(path,"0"*64)
+
 
     def test_reader_numeric_contract(self):
         for value,expected in [(None,None),(0,0),(Decimal("0.00"),0.0),
