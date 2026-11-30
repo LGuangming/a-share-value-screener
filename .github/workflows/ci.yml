@@ -226,6 +226,10 @@ jobs:
           PY
       - name: FIN24-A unified financial reader contract
         run: node --test tests/unified-financial-reader.test.cjs
+      - name: FIN24-C shadow website reader and restricted PostgreSQL integration
+        env:
+          FIN24_DB_URL: postgresql://fixture_admin:fixture_only@127.0.0.1:5432/ashare_test
+        run: node --test tests/fin24-shadow.test.cjs
       - name: Archive storage and real Parquet compatibility tests
         env:
           ARCHIVE_TEST_FIXTURES: '1'
