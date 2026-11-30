@@ -286,6 +286,8 @@ class LatestTests(unittest.TestCase):
           GRANT SELECT ON fin24_research.shadow_rows,fin24_research.snapshots,fin24_research.shadow_events,fin24_research.shadow_pointer TO fin24_owner;
           GRANT SELECT,INSERT ON fin24_research.row_versions,fin24_research.snapshot_members TO fin24_owner;
           GRANT INSERT ON fin24_research.snapshots,fin24_research.shadow_events TO fin24_owner;
+          -- The actual lab owner owns snapshots; CI uses a delegated owner.
+          GRANT REFERENCES(snapshot_id) ON fin24_research.snapshots TO fin24_owner;
           GRANT UPDATE ON fin24_research.shadow_pointer TO fin24_owner;
           GRANT USAGE ON ALL SEQUENCES IN SCHEMA fin24_research TO fin24_owner;
           GRANT SELECT,INSERT,TRUNCATE ON public.stocks,public.daily_prices,public.price_history,
