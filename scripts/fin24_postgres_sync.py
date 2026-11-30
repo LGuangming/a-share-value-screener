@@ -145,7 +145,9 @@ def prepare(reader, financial_sha, source_sha, diagnostics, diagnostics_sha, h_s
     require(set(coverage)==set(pe) and len(coverage)==report["codes"],"diagnostic universe mismatch")
     require(Counter(r["scope"] for r in coverage.values())==report["scope_counts"],"scope counts mismatch")
     require(Counter(r["diagnostic_hint"] for r in pe.values())==report["pe_diagnostic_counts"],"PE counts mismatch")
-    codes=set(); rows=[]; stats=Counter()
+    codes=set(); rows=[]; stats=Counter({k:0 for k in ("legacy_income_missing","legacy_cashflow_missing","legacy_both_missing",
+        "legacy_both_missing_all_four_metrics_available","legacy_pe_missing","legacy_pe_missing_provider_available",
+        "positive_profit_provider_pe_missing","delisted_evidence","current_listed_evidence","fin21_only")})
     for r in d["rows"]:
         validate_row(r,d["market_date"])
         c=r["code"]
@@ -173,6 +175,8 @@ def prepare(reader, financial_sha, source_sha, diagnostics, diagnostics_sha, h_s
         if cash: stats["legacy_cashflow_missing"]+=1
         if inc and cash:
             stats["legacy_both_missing"]+=1
+            for k in ("revenue_ytd","net_profit_ytd","parent_profit_ytd","operating_cashflow_ytd"):
+                stats["legacy_both_missing_available_"+k]+=int(r["metrics"][k]["status"]=="ok")
             if all(r["metrics"][k]["status"]=="ok" for k in
                    ("revenue_ytd","net_profit_ytd","parent_profit_ytd","operating_cashflow_ytd")):
                 stats["legacy_both_missing_all_four_metrics_available"]+=1
@@ -182,6 +186,8 @@ def prepare(reader, financial_sha, source_sha, diagnostics, diagnostics_sha, h_s
             require(fv is not None and p["fin21_provider_pe"] and
                 Decimal(str(fv))==Decimal(p["fin21_provider_pe"]),"provider PE evidence mismatch")
             stats["legacy_pe_missing_provider_available"]+=1
+        if p["diagnostic_hint"]=="provider_pe_missing_positive_fin21_ttm_profit":
+            stats["positive_profit_provider_pe_missing"]+=1
         if hint==DELISTED: stats["delisted_evidence"]+=1
         if hint==LISTED and scope=="both_codes": stats["current_listed_evidence"]+=1
         if scope=="fin21_only_code": stats["fin21_only"]+=1
@@ -193,7 +199,9 @@ def prepare(reader, financial_sha, source_sha, diagnostics, diagnostics_sha, h_s
     require(codes=={c for c,r in coverage.items() if r["scope"]!="website_only_code"},"FIN24-A universe mismatch")
     require(stats["legacy_income_missing"]==report["website_income_missing_codes"] and
         stats["legacy_cashflow_missing"]==report["website_cashflow_missing_codes"] and
-        stats["legacy_both_missing"]==report["website_both_reports_missing_codes"],"missing counts mismatch")
+        stats["legacy_both_missing"]==report["website_both_reports_missing_codes"] and
+        stats["legacy_pe_missing"]==report["pe_diagnostic_counts"].get("website_export_missing_provider_pe",0),
+        "missing counts mismatch")
     identity={"source_sha":source_sha,"financial_sha":financial_sha,"diagnostics_sha":diagnostics_sha,
         "h_report_sha":h_sha,"asof":d["asof"],"market_date":d["market_date"],"formula_version":d["formula_version"],
         "codes":d["codes"],"scope_counts":report["scope_counts"],"review_counts":dict(sorted(stats.items())),
@@ -272,6 +280,9 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM fin24_research.snapshots s WHERE s.snapshot_id=target_id
    AND s.codes=(SELECT count(*) FROM fin24_research.snapshot_members m WHERE m.snapshot_id=target_id))
  THEN RAISE EXCEPTION 'target snapshot unavailable or incomplete'; END IF;
+ IF old_id IS DISTINCT FROM target_id AND '{reason}'='rollback' AND NOT EXISTS(
+    SELECT 1 FROM fin24_research.shadow_events e WHERE e.to_snapshot=target_id)
+ THEN RAISE EXCEPTION 'rollback target was never active'; END IF;
  IF old_id IS DISTINCT FROM target_id THEN
    UPDATE fin24_research.shadow_pointer SET snapshot_id=target_id WHERE singleton;
    INSERT INTO fin24_research.shadow_events(from_snapshot,to_snapshot,reason) VALUES(old_id,target_id,'{reason}');
