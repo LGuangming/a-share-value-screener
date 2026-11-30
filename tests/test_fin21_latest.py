@@ -220,7 +220,9 @@ class LatestTests(unittest.TestCase):
           GRANT SELECT,INSERT ON fin24_research.row_versions,fin24_research.snapshot_members TO fin24_owner;
           GRANT INSERT ON fin24_research.snapshots,fin24_research.shadow_events TO fin24_owner;
           GRANT UPDATE ON fin24_research.shadow_pointer TO fin24_owner;
-          GRANT USAGE ON ALL SEQUENCES IN SCHEMA fin24_research TO fin24_owner;""")
+          GRANT USAGE ON ALL SEQUENCES IN SCHEMA fin24_research TO fin24_owner;
+          GRANT SELECT,INSERT,TRUNCATE ON public.stocks,public.daily_prices,public.price_history,
+            public.financial_reports,public.financial_fetch_log,public.job_runs,public.screen_results TO fin24_owner;""")
         with patch.object(sync,"execute",side_effect=lambda sql:actual_execute("SET ROLE fin24_owner;\n"+sql)):
             parity=lab.verify_shadow(meta,rows)
             self.assertEqual(parity["codes"],2)
@@ -240,6 +242,13 @@ class LatestTests(unittest.TestCase):
             cm,cr=lab.read_capture(path,s.digest(path))
             self.assertGreater(len(cr["stocks"]),0)
             self.assertGreater(len(cr["screen_results"]),0)
+            with patch.object(sync,"execute",side_effect=lambda sql:actual_execute("SET ROLE fin24_owner;\n"+sql)):
+                sync.execute(lab.import_sql(cm,cr,s.digest(path)))
+                comparison=lab.compare_legacy(meta,rows,Path(__file__).resolve().parents[1]/"scripts/fin21_website_export.sql")
+                self.assertFalse(comparison["scan_date_matches"])
+                self.assertFalse(comparison["comparison_pass"])
+                self.assertGreater(comparison["cells"],0)
+
 
 
     def test_reader_numeric_contract(self):
