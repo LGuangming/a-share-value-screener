@@ -80,6 +80,9 @@ def inspect(snapshot,approval,weekend,raw,target):
     return {"state":"fin24-d10-source-readiness-v1","snapshot":str(snapshot),
         "snapshot_sha256":approval,"financial_cutoff":doc["asof"],"target_market_day":target.isoformat(),
         "old_raw_delta":d,"weekend_delta":wd,"market":market,"decision":decision,
+        "raw_inventory_sha256":s.sha(s.canonical(now).encode()),
+        "weekend_inventory_sha256":s.sha(s.canonical(wnow).encode()),
+        "added_raw_evidence":{k:now[k] for k in d["added"]},
         "full_history_rebuild_started":False,"source_collection_started":False,
         "production_published":False,"pit_certified":False}
 
