@@ -1,0 +1,110 @@
+"""FIN24-D: authenticated, loopback-only full-stack test; no browser automation."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import csv
+import json
+from pathlib import Path
+import statistics
+import time
+from urllib.parse import urlencode
+from urllib.request import Request,build_opener,HTTPRedirectHandler,ProxyHandler
+from urllib.error import HTTPError
+try:
+    from . import fin24_postgres_sync as s
+except ImportError:
+    import fin24_postgres_sync as s
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*a,**kw): return None
+
+def request(url,path,cookie=None,data=None):
+    require= s.require
+    require(path.startswith("/") and not path.startswith("//"),"invalid request path")
+    headers={}
+    if cookie: headers["Cookie"]=cookie
+    if data is not None:
+        headers.update({"Content-Type":"application/x-www-form-urlencoded","Origin":url,"Sec-Fetch-Site":"same-origin"})
+        data=urlencode(data).encode()
+    opener=build_opener(ProxyHandler({}),NoRedirect())
+    req=Request(url+path,data=data,headers=headers)
+    try: response=opener.open(req,timeout=25)
+    except HTTPError as e: response=e
+    with response:
+        return response.status,response.headers,response.read(16*1024*1024)
+
+def percentile(values,q):
+    a=sorted(values)
+    return round(a[min(len(a)-1,max(0,int((len(a)-1)*q+0.999999)))],3)
+
+def run(args):
+    s.require(1024<=args.port<=65535 and 1<=args.workers<=8 and 10<=args.samples<=5000,"test bounds")
+    url="http://127.0.0.1:"+str(args.port)
+    env=dict(line.split("=",1) for line in args.web_env.read_text().splitlines() if line and not line.startswith("#"))
+    password=env["SITE_ACCESS_PASSWORD"]
+    meta,rows=s.prepare(args.reader,args.financial_sha,args.source_sha,args.diagnostics,args.diagnostics_sha,args.h_sha)
+    expected={c:p for c,_,p in rows if p["security"]["scope"]=="both_codes"}
+    coverage=s.read_csv(args.diagnostics/"coverage.csv",s.decode(s.pinned(args.diagnostics/"report.json",args.diagnostics_sha))["files"]["coverage.csv"])
+    pe=s.read_csv(args.diagnostics/"pe_ttm.csv",s.decode(s.pinned(args.diagnostics/"report.json",args.diagnostics_sha))["files"]["pe_ttm.csv"])
+    gap=sorted(c for c,r in coverage.items() if c in expected and r["income_website_missing"]=="True")
+    pe_gap=sorted(c for c,r in pe.items() if c in expected and r["reconciliation_status"]=="website_value_missing")
+    positive=sorted(c for c,r in pe.items() if c in expected and r["diagnostic_hint"]=="provider_pe_missing_positive_fin21_ttm_profit")
+    codes=sorted(expected)
+    # Explicit stratification: all originally missing report pairs and positive-profit PE exceptions,
+    # plus a bounded provider PE sample and systematic remainder.
+    forced=set(gap+positive+pe_gap[:min(20,args.samples)])
+    step=max(1,len(codes)//args.samples)
+    selected=sorted(forced|set(codes[::step][:args.samples]))
+    status,_,_=request(url,"/api/research/"+codes[0])
+    s.require(status==401,"unauthenticated API did not reject")
+    status,headers,_=request(url,"/login",data={"password":password,"next":"/"})
+    s.require(status==303 and headers.get("Set-Cookie"),"test site authentication failed")
+    cookie=headers["Set-Cookie"].split(";",1)[0]
+    def one(code):
+        t=time.perf_counter()
+        try:
+            st,headers,b=request(url,"/api/research/"+code,cookie)
+            elapsed=round((time.perf_counter()-t)*1000,3)
+            s.require(st==200 and "no-store" in headers.get("Cache-Control",""),"HTTP status/cache")
+            d=s.decode(b)
+            sh=d["shadow"]
+            s.require(d["identity"]["ts_code"]==code and sh["state"]=="ready","API identity/state")
+            ident=sh["identity"]
+            s.require(ident["snapshotId"]==meta["snapshot_id"] and ident["sourceSha"]==meta["source_sha"]
+                and ident["marketDate"]==meta["market_date"] and ident["asof"]==meta["asof"],"API snapshot identity")
+            s.require(sh["row"]==expected[code],"API payload mismatch")
+            return {"code":code,"ms":elapsed,"status":"pass"}
+        except Exception as e:
+            return {"code":code,"ms":round((time.perf_counter()-t)*1000,3),"status":"fail","error":type(e).__name__}
+    t=time.perf_counter()
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        results=list(pool.map(one,selected))
+    elapsed=round(time.perf_counter()-t,3)
+    times=[r["ms"] for r in results]
+    pages={}
+    for path in ("/","/research?code="+codes[0],"/stocks/"+codes[0],"/compare?codes="+",".join(codes[:2])):
+        st,_,body=request(url,path,cookie)
+        pages[path]={"status":st,"bytes":len(body)}
+        # Next server-rendered stock tab contains shadow content in HTML/RSC.
+        if path.startswith("/stocks/"): pages[path]["shadow_label_present"]="标准化财务".encode() in body
+    failures=[r for r in results if r["status"]!="pass"]
+    out={"state":"fin24-d-http-acceptance","snapshot_id":meta["snapshot_id"],"sampled_codes":len(selected),
+        "universe":len(codes),"report_gap_sampled":len(set(gap)&set(selected)),
+        "provider_pe_gap_sampled":len(set(pe_gap)&set(selected)),"positive_profit_pe_gap_sampled":len(set(positive)&set(selected)),
+        "workers":args.workers,"elapsed_seconds":elapsed,"p50_ms":percentile(times,.5),"p95_ms":percentile(times,.95),
+        "max_ms":max(times),"failures":failures,"pages":pages,
+        "http_pass":not failures and all(p["status"]==200 for p in pages.values()) and
+            all(p.get("shadow_label_present",True) for p in pages.values()),
+        "browser_interaction_certified":False,"production_published":False}
+    return out
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--port",type=int,default=3198);p.add_argument("--workers",type=int,default=4);p.add_argument("--samples",type=int,default=40)
+    for k in ("reader","diagnostics","web-env","output"):p.add_argument("--"+k,type=Path,required=True)
+    for k in ("financial-sha","source-sha","diagnostics-sha","h-sha"):p.add_argument("--"+k,required=True)
+    a=p.parse_args();s.require(not a.output.exists(),"output already exists")
+    out=run(a)
+    with a.output.open("x") as f:json.dump(out,f,indent=2);f.write("\n")
+    print(json.dumps(out,indent=2))
+    if not out["http_pass"]:raise SystemExit(1)
+if __name__=="__main__":main()
