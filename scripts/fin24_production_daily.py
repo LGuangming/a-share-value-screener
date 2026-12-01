@@ -1,6 +1,6 @@
 """FIN24-P3C bounded daily market refresh entry point.
 
-Same-day production scan + committed archive + fresh disclosure plan required.
+Latest successful production scan + committed archive + fresh disclosure plan required.
 No new financial events: rehearsal then optional apply. Events or source drift
 are a hard block requiring the approved financial refresh path. Never silently
 advance the financial cutoff. No timer installed by this command.
@@ -29,7 +29,6 @@ def route(state, today):
     s.require(s.SHA.fullmatch(state["pointer"]) and active<=day<=today and cutoff<=today,
               "invalid production dates or pointer")
     if active==day:return "ALREADY_CURRENT"
-    if day!=today:return "WAIT_FOR_CURRENT_SESSION"
     return "REFRESH"
 
 def worker_credentials():
@@ -62,11 +61,11 @@ def run(x):
             s.require(receipt["financial_cutoff"]==cutoff,"active financial base changed")
             worker_credentials()
             try:
-                plan=capture.discover(root,work,day,cutoff,[],[])
+                plan=capture.discover(root,work,today,cutoff,[],[])
             finally:
                 os.environ.pop("TUSHARE_TOKEN",None)
             approval=s.sha((work/"plan.json").read_bytes())
-            p3.disclosure_gate(plan,day,cutoff)
+            p3.disclosure_gate(plan,today,cutoff)
             args=SimpleNamespace(**vars(x))
             args.expected_current=state["pointer"]
             args.preview=None;args.preview_sha=None
