@@ -3,6 +3,8 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import csv
 import json
+from html.parser import HTMLParser
+import re
 from pathlib import Path
 import statistics
 import time
@@ -35,6 +37,32 @@ def request(url,path,cookie=None,data=None):
 def percentile(values,q):
     a=sorted(values)
     return round(a[min(len(a)-1,max(0,int((len(a)-1)*q+0.999999)))],3)
+
+class VisibleText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.hidden=None
+        self.parts=[]
+    def handle_starttag(self,tag,attrs):
+        if tag in ("script","style"):self.hidden=tag
+    def handle_endtag(self,tag):
+        if tag==self.hidden:self.hidden=None
+    def handle_data(self,data):
+        if self.hidden is None:self.parts.append(data)
+
+def homepage_counts(body,meta,expected_rows,expected_candidates,expected_covered):
+    parser=VisibleText()
+    parser.feed(body.decode("utf-8",errors="replace"))
+    visible="".join(parser.parts)
+    rows=re.findall(r"当前筛选\s*[\d,]+\s*/\s*([\d,]+)\s*只",visible)
+    candidates=re.findall(r"已发布候选覆盖\s*([\d,]+)\s*/\s*([\d,]+)",visible)
+    rows=[int(x.replace(",","")) for x in rows]
+    candidates=[tuple(int(x.replace(",","")) for x in pair) for pair in candidates]
+    aligned=bool(re.search(r"行情\s*"+re.escape(meta["market_date"])+r"\s*·\s*财务截止\s*"+re.escape(meta["asof"])+r"\s*·\s*快照\s*"+re.escape(meta["snapshot_id"][:12]),visible))
+    return {"rendered_row_totals":rows,"rendered_candidate_coverage":candidates,
+        "expected_rows":expected_rows,"expected_candidates":expected_candidates,
+        "expected_covered_candidates":expected_covered,"date_snapshot_aligned":aligned,
+        "pass":rows==[expected_rows] and candidates==[(expected_covered,expected_candidates)] and aligned}
 
 def run(args):
     s.require(1024<=args.port<=65535 and 1<=args.workers<=8 and 10<=args.samples<=5000,"test bounds")
@@ -100,7 +128,10 @@ def run(args):
         pages[path]={"status":st,"bytes":len(body)}
         # Next server-rendered stock tab contains shadow content in HTML/RSC.
         if path.startswith("/stocks/"): pages[path]["shadow_label_present"]="标准化财务".encode() in body
-        if path=="/": pages[path]["shadow_label_present"]="标准化策略指标".encode() in body and "已发布候选覆盖".encode() in body
+        if path=="/":
+            pages[path]["shadow_label_present"]="标准化策略指标".encode() in body and "已发布候选覆盖".encode() in body
+            if display_mode:
+                pages[path]["screen_counts"]=homepage_counts(body,meta,args.expected_screen_rows,args.expected_candidates,args.expected_covered_candidates)
     failures=[r for r in results if r["status"]!="pass"]
     out={"state":"fin24-d-http-acceptance","snapshot_id":meta["snapshot_id"],
         "display_mode":"standardized" if display_mode else "shadow","financial_cutoff":meta["asof"],"market_date":meta["market_date"],"sampled_codes":len(selected),
@@ -109,7 +140,7 @@ def run(args):
         "workers":args.workers,"full_universe":args.full_universe,"elapsed_seconds":elapsed,"p50_ms":percentile(times,.5),"p95_ms":percentile(times,.95),
         "max_ms":max(times),"failures":failures,"pages":pages,
         "http_pass":not failures and all(p["status"]==200 for p in pages.values()) and
-            all(p.get("shadow_label_present",True) for p in pages.values()),
+            all(p.get("shadow_label_present",True) and p.get("screen_counts",{"pass":True})["pass"] for p in pages.values()),
         "performance_gate_pass":percentile(times,.95)<=args.p95_limit_ms and max(times)<=args.max_limit_ms,
         "p95_limit_ms":args.p95_limit_ms,"max_limit_ms":args.max_limit_ms,
         "browser_interaction_certified":False,"production_published":False}
@@ -122,8 +153,12 @@ def main():
     for k in ("reader","diagnostics","web-env","output"):p.add_argument("--"+k,type=Path,required=True)
     for k in ("financial-sha","source-sha","diagnostics-sha","h-sha"):p.add_argument("--"+k,required=True)
     p.add_argument("--preview",type=Path);p.add_argument("--preview-sha");p.add_argument("--target")
+    for name in ("expected-screen-rows","expected-candidates","expected-covered-candidates"):p.add_argument("--"+name,type=int)
     a=p.parse_args();s.require(not a.output.exists(),"output already exists")
     s.require(bool(a.preview)==bool(a.preview_sha)==bool(a.target),"display test requires preview, hash and target")
+    if a.preview:
+        s.require(all(isinstance(x,int) for x in (a.expected_screen_rows,a.expected_candidates,a.expected_covered_candidates)),"standardized acceptance requires independent screen/candidate/covered counts")
+        s.require(0<=a.expected_covered_candidates<=a.expected_candidates<=a.expected_screen_rows and a.expected_screen_rows>0,"invalid expected screen counts")
     s.require(0<a.p95_limit_ms<=a.max_limit_ms<=25000,"invalid latency thresholds")
     out=run(a)
     with a.output.open("x") as f:json.dump(out,f,indent=2);f.write("\n")
