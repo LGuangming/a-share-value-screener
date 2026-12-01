@@ -30,6 +30,26 @@ def rows(day):
     return [(r["code"],s.sha(s.canonical(r).encode()),r)]
 
 class ProductionRefreshTests(unittest.TestCase):
+    def test_financial_review_block_persists(self):
+        from scripts import fin24_production_scheduled as scheduled
+        from scripts import fin24_production_finance_prepare as prep
+        from scripts import fin24_production_finance_apply as apply
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            with patch.object(scheduled,"private"),patch.object(scheduled,"load_config",return_value={}),patch.object(
+                scheduled.daily,"run",return_value={"status":"FINANCIAL_REVIEW_REQUIRED","disclosure_events":1}) as run:
+                self.assertEqual(scheduled.run(state/"config.json",state,True),3)
+                self.assertTrue((state/"financial-review-block.json").is_file())
+                self.assertEqual(scheduled.run(state/"config.json",state,True),3)
+                run.assert_called_once()
+        prep.gate({"status_counts":{"match":1}})
+        with self.assertRaises(ValueError):prep.gate({"status_counts":{"value_difference":1}})
+        b=meta("2026-11-30")
+        ident=apply.identity(b,{"financial_sha":"b"*64,"diagnostics_sha":"c"*64})
+        self.assertEqual(ident["snapshot_id"],s.sha(s.canonical({k:v for k,v in ident.items() if k!="snapshot_id"}).encode()))
+
     def test_daily_route(self):
         from scripts import fin24_production_daily as daily
         state={'db':'ashare','user':'postgres','owner':'fin24_display_owner','pointer':'a'*64,
