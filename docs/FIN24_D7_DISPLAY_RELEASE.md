@@ -31,6 +31,8 @@ deployment or connection is authorized by this lab implementation.
    `bash scripts/fin24_lab_vps.sh start-web IMAGE_ID MERGE_REV 3198 standardized`.
    Refresh the existing loopback socket service. Confirm /login and no
    public exposure. Run authenticated full-universe HTTP acceptance.
+   Compare visible homepage row count and candidate coverage with independent
+   successful-run SQL counts (not merely status 200 or panel headings).
 6. Check browser filters, compare picker, research tabs, finance/market
    dates and existing published candidate results. Explicitly test
    rollback to the previously active display target, restore matching
@@ -51,7 +53,7 @@ COMMON=(
 )
 python scripts/fin24_display_lab.py stage "${COMMON[@]}" --execute
 python scripts/fin24_display_lab.py activate "${COMMON[@]}" --target "$APPROVED_TARGET" --expected-current "$CURRENT_OR_NONE" --execute
-python scripts/fin24_lab_http.py "${COMMON[@]}" --target "$APPROVED_TARGET" --web-env "$LAB/web.env" --full-universe --workers 8 --output "$RUN/display-http.json"
+python scripts/fin24_lab_http.py "${COMMON[@]}" --target "$APPROVED_TARGET" --web-env "$LAB/web.env" --full-universe --workers 4 --expected-screen-rows "$VERIFIED_SCREEN_ROWS" --expected-candidates "$VERIFIED_CANDIDATES" --expected-covered-candidates "$VERIFIED_COVERED_CANDIDATES" --output "$RUN/display-http.json"
 python scripts/fin24_display_lab.py rollback "${COMMON[@]}" --target "$PREVIOUS_TARGET" --expected-current "$APPROVED_TARGET" --execute
 ```
 
@@ -75,3 +77,13 @@ manual approved refresh is acceptable for first release only if ongoing
 freshness checks and rollback have been accepted. Finance/market
 split storage is not PIT certification. Historical archive functionality
 and complete strategy source switching are separate acceptance scopes.
+
+## Dashboard publication consistency
+
+In standardized mode, the dashboard uses uncached latest publication and
+screening queries. For full-scope Net-Net publications with a valid
+`rows_published` count, mismatches fail closed. Legacy/shadow caching is
+unchanged. On each activation/rollback, independently count successful-run
+Net-Net rows, candidates, and their intersection with display_current_listed
+for the expected scan date; supply these counts to the HTTP acceptance.
+A `0/0` candidate panel does not pass when published candidates exist.
