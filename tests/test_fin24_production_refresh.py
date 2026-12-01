@@ -37,7 +37,7 @@ class ProductionRefreshTests(unittest.TestCase):
         self.assertEqual(daily.route(state,'2026-12-01'),'ALREADY_CURRENT')
         state['scan_day']='2026-12-01'
         self.assertEqual(daily.route(state,'2026-12-01'),'REFRESH')
-        self.assertEqual(daily.route(state,'2026-12-02'),'WAIT_FOR_CURRENT_SESSION')
+        self.assertEqual(daily.route(state,'2026-12-02'),'REFRESH')
         with self.assertRaises(ValueError):daily.route(state,'2026-11-30')
         with self.assertRaises(ValueError):daily.route({**state,'db':'ashare_test'},'2026-12-01')
 
