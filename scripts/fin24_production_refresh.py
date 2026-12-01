@@ -265,7 +265,7 @@ def refresh(x):
     s.require(inspect()==receipt,"financial or market inputs changed")
     if x.apply:
         plan,_=capture.load_plan(x.disclosure_work,x.disclosure_plan_sha)
-        disclosure_gate(plan,day,selected[0]["asof"])
+        disclosure_gate(plan,capture.today().isoformat(),selected[0]["asof"])
     result=s.decode(db(make_sql(*selected,x.expected_current,commit=x.apply)))
     after=current()
     s.require(after["pointer"]==(result["snapshot_id"] if x.apply else before["pointer"]),
