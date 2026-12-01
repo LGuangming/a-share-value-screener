@@ -30,6 +30,17 @@ def rows(day):
     return [(r["code"],s.sha(s.canonical(r).encode()),r)]
 
 class ProductionRefreshTests(unittest.TestCase):
+    def test_daily_route(self):
+        from scripts import fin24_production_daily as daily
+        state={'db':'ashare','user':'postgres','owner':'fin24_display_owner','pointer':'a'*64,
+               'active_day':'2026-11-30','scan_day':'2026-11-30','active_asof':'2026-11-28'}
+        self.assertEqual(daily.route(state,'2026-12-01'),'ALREADY_CURRENT')
+        state['scan_day']='2026-12-01'
+        self.assertEqual(daily.route(state,'2026-12-01'),'REFRESH')
+        self.assertEqual(daily.route(state,'2026-12-02'),'WAIT_FOR_CURRENT_SESSION')
+        with self.assertRaises(ValueError):daily.route(state,'2026-11-30')
+        with self.assertRaises(ValueError):daily.route({**state,'db':'ashare_test'},'2026-12-01')
+
     def test_source_and_disclosure_gates(self):
         empty={"added":[],"missing":[],"changed":[]}
         ready={"market":{"status":"VERIFIED"},"decision":"FINANCE_CUTOFF_OLDER","old_raw_delta":empty,"weekend_delta":empty}
