@@ -18,11 +18,13 @@ try:
     from . import fin24_display_lab as display
     from . import fin24_daily_readiness as readiness
     from . import fin24_market_preview as preview
+    from . import fin24_financial_capture as capture
 except ImportError:
     import fin24_postgres_sync as s
     import fin24_display_lab as display
     import fin24_daily_readiness as readiness
     import fin24_market_preview as preview
+    import fin24_financial_capture as capture
 
 PG = "ashare-postgres"
 LOCK = Path("/run/lock/ashare-production-pipeline.lock")
@@ -64,6 +66,15 @@ def source_gate(r):
         s.require(not any(r[k][v] for v in ("added","missing","changed")),
                   "financial input inventory changed")
 
+def disclosure_gate(plan, day, cutoff):
+    config=plan['config']
+    s.require(config['asof']==day and config['since']==cutoff,
+              'disclosure capture window mismatch')
+    s.require(config['periods']==sorted(d.strftime('%Y%m%d') for d in capture.recent_closed_quarters(capture.iso(day))),
+              'disclosure quarter coverage mismatch')
+    s.require(not plan['events'] and not plan['tasks'] and not config['review'],
+              'financial events detected; rebuild required')
+
 def make_sql(meta, rows, expected, commit=False):
     sid=meta["snapshot_id"]
     s.require(s.SHA.fullmatch(expected) and s.SHA.fullmatch(sid),"invalid CAS identity")
@@ -83,7 +94,7 @@ def make_sql(meta, rows, expected, commit=False):
     prefix="COPY (\n";suffix="\n) TO STDOUT WITH (FORMAT CSV, HEADER TRUE);"
     s.require(export.count(prefix)==export.count(suffix)==1,"website export contract changed")
     obs=export.split(prefix,1)[1].split(suffix,1)[0]
-    return s.BEGIN+"""
+    sql=s.BEGIN+"""
 SET LOCAL search_path=pg_catalog,public,pg_temp;
 DO $identity$
 BEGIN
@@ -187,7 +198,9 @@ BEGIN
  THEN RAISE EXCEPTION 'membership mismatch'; END IF;
  IF sid<>old_id THEN
   UPDATE fin24_display.pointer SET snapshot_id=sid WHERE singleton;
-  INSERT INTO fin24_display.events(from_snapshot,to_snapshot,reason) VALUES(old_id,sid,'activate');
+  IF __COMMIT_EVENT__ THEN
+   INSERT INTO fin24_display.events(from_snapshot,to_snapshot,reason) VALUES(old_id,sid,'activate');
+  END IF;
  END IF;
  IF n<>(SELECT count(*) FROM fin24_display.display_rows)
  OR EXISTS(SELECT 1 FROM fin24_display.display_rows d JOIN pg_temp.p3_in i USING(code)
@@ -199,6 +212,7 @@ SELECT jsonb_build_object('snapshot_id',snapshot_id,'market_date',market_date,'a
  'codes',codes,'finance_versions_inserted',0) FROM fin24_display.snapshots
  WHERE snapshot_id=(SELECT snapshot_id FROM fin24_display.pointer WHERE singleton);
 """+("COMMIT;\n" if commit else "ROLLBACK;\n")
+    return sql.replace("__COMMIT_EVENT__", "true" if commit else "false")
 
 def main():
     os.umask(0o077)
@@ -210,8 +224,12 @@ def main():
     p.add_argument("--preview",type=Path)
     p.add_argument("--preview-sha")
     p.add_argument("--expected-current",required=True)
+    p.add_argument("--disclosure-work",type=Path)
+    p.add_argument("--disclosure-plan-sha")
     p.add_argument("--apply",action="store_true")
     x=p.parse_args()
+    s.require(not x.apply or all((x.preview,x.preview_sha,x.disclosure_work,x.disclosure_plan_sha)),
+              "apply requires a reviewed preview and same-day disclosure evidence")
     with pipeline_lock():
         before=current()
         s.require(before["db"]=="ashare" and before["user"]=="postgres" and before["owner"]=="fin24_display_owner"
@@ -229,11 +247,18 @@ def main():
             x.preview=x.output/"market-preview"
             preview.build(x.base,x.source_sha,x.raw,day,x.preview)
             x.preview_sha=s.sha((x.preview/"manifest.json").read_bytes())
+        manifest=s.decode(s.pinned(x.preview/"manifest.json",x.preview_sha))
+        s.require(manifest["market_evidence"]==receipt["market"]["evidence"] and
+                  manifest["source_fin20_sha256"]==x.snapshot_sha,
+                  "preview evidence does not match current committed sources")
         selected=None
         for meta,rows in display.inputs(x):
             if meta["market_date"]==day: selected=(meta,rows)
         s.require(selected is not None,"preview does not match production date")
         s.require(inspect()==receipt,"financial or market inputs changed")
+        if x.apply:
+            plan,_=capture.load_plan(x.disclosure_work,x.disclosure_plan_sha)
+            disclosure_gate(plan,day,selected[0]["asof"])
         result=s.decode(db(make_sql(*selected,x.expected_current,commit=x.apply)))
         after=current()
         s.require(after["pointer"]==(result["snapshot_id"] if x.apply else before["pointer"]),
