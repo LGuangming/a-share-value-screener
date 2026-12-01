@@ -119,3 +119,20 @@ COPY fin24_display.members FROM STDIN WITH (FORMAT csv);
         with self.assertRaises(subprocess.CalledProcessError):prod(p3.make_sql(new,rows(new["market_date"]),oid,True))
         prod(p3.make_sql(new,rows(new["market_date"]),nid,True))
         self.assertEqual(prod("SELECT count(*) FROM fin24_display.events;"),"1")
+
+        # Explicitly reviewed newer financial base: same market date allowed.
+        changed_meta={k:v for k,v in new.items() if k!="snapshot_id"}
+        changed_meta.update(asof="2026-12-01",source_sha="c"*64,base_financial_sha="d"*64)
+        changed_meta["snapshot_id"]=s.sha(s.canonical(changed_meta).encode())
+        with self.assertRaises(subprocess.CalledProcessError):
+            prod(p3.make_sql(changed_meta,changed,nid,True))
+        trial=json.loads(prod(p3.make_sql(changed_meta,changed,nid,finance_refresh=True)))
+        self.assertEqual(trial["finance_versions_inserted"],1)
+        self.assertEqual(prod("SELECT count(*) FROM fin24_display.finance_versions;"),"1")
+        self.assertEqual(prod("SELECT snapshot_id FROM fin24_display.pointer;"),nid)
+        applied=json.loads(prod(p3.make_sql(changed_meta,changed,nid,True,finance_refresh=True)))
+        self.assertEqual(applied["snapshot_id"],changed_meta["snapshot_id"])
+        self.assertEqual(applied["finance_versions_inserted"],1)
+        self.assertEqual(prod("SELECT count(*) FROM fin24_display.finance_versions;"),"2")
+        self.assertEqual(prod("SELECT count(*) FROM fin24_display.market_versions;"),"2")
+        self.assertEqual(prod("SELECT count(*) FROM fin24_display.events;"),"2")
