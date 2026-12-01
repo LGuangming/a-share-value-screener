@@ -68,6 +68,28 @@ class DividendTests(unittest.TestCase):
             self.assertEqual(rec.candidate(CODE,DAY,prior,now,rows,.2,"fixture")["kind"],"blocked")
         self.assertEqual(rec.candidate(CODE,DAY,None,current,[dividend()],.2,"fixture")["kind"],"blocked")
 
+    def test_ann_date_only_equivalence_preserves_lineage_and_factor_gate(self):
+        prior=(PREV,1.,10.)
+        current=(DAY,10/9.5,9.5)
+        a=dividend()
+        b=dividend(ann_date="20250401")
+        one=rec.candidate(CODE,DAY,prior,current,[a,b],.2,"fixture")
+        two=rec.candidate(CODE,DAY,prior,current,[b,a,a],.2,"fixture")
+        self.assertEqual(one,two)
+        self.assertEqual(one["kind"],"cash_only")
+        self.assertEqual(one["raw_row_sha256s"],sorted([cap.identity(a),cap.identity(b)]))
+        self.assertEqual(one["implementation_equivalence"],"ann_date_only")
+        self.assertAlmostEqual(one["cash_per_old_share_net"],.4)
+        for row in (dividend(ann_date="20250606"),dividend(ann_date=None),
+                    dividend(ann_date="20250401",end_date="20240930"),
+                    dividend(ann_date="20250401",cash_div=.3),
+                    dividend(ann_date="20250401",imp_ann_date="20250604"),
+                    dividend(ann_date="20250401",base_share=100.)):
+            self.assertEqual(rec.candidate(CODE,DAY,prior,current,[a,row],.2,"fixture")["kind"],"blocked")
+        self.assertEqual(rec.candidate(CODE,DAY,prior,(DAY,2.,5.),[a,b],.2,"fixture")["reason"],
+                         "factor_ratio_not_reconciled")
+        self.assertNotIn("raw_row_sha256s",rec.candidate(CODE,DAY,prior,current,[a],.2,"fixture"))
+
     def test_review_is_explicit_and_bound_to_candidate_hash(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)

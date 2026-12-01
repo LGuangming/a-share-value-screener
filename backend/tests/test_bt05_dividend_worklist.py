@@ -5,7 +5,7 @@ from value_screener.bt05_dividend_worklist import diagnose
 class DividendWorklistTests(unittest.TestCase):
     def row(self, **extra):
         r={"div_proc":"实施","cash_div_tax":0.15,"record_date":"20250122",
-           "ex_date":"20250123","pay_date":"20250123","ann_date":"20250116"}
+           "ex_date":"20250123","pay_date":"20250123","ann_date":"20250116","imp_ann_date":"20250118"}
         r.update(extra)
         return r
 
@@ -18,6 +18,9 @@ class DividendWorklistTests(unittest.TestCase):
         self.assertEqual(diagnose([a,a])["distinct_implemented_rows"],1)
         same=diagnose([a,self.row(ann_date="20250117")])
         self.assertEqual(same["diagnostic"],"multiple_implementations_same_economic_fields_review")
+        self.assertTrue(same["ann_date_only_equivalent"])
+        self.assertFalse(diagnose([a,self.row(ann_date="20250119")])["ann_date_only_equivalent"])
+        self.assertFalse(diagnose([a,self.row(ann_date="20250117",end_date="20240930")])["ann_date_only_equivalent"])
         diff=diagnose([a,self.row(cash_div_tax=0.1461)])
         self.assertEqual(diff["diagnostic"],"multiple_implementations_economic_fields_differ")
         self.assertEqual(diff["varying_economic_fields"],["cash_div_tax"])

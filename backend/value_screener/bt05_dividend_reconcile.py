@@ -23,6 +23,32 @@ def number(x):
         raise ValueError("Missing or invalid nonnegative distribution field")
     return float(x)
 
+def equivalent_implementation(rows):
+    """Deduplicate only identical full payloads or ann_date-only variants.
+
+    Require every variant announcement date to be valid and no later than
+    the common implementation announcement. Never combine fields or cash.
+    The canonical representative is deterministic, not a preferred vintage.
+    """
+    impl={capture.identity(r):r for r in rows if r["div_proc"]=="实施"}
+    hashes=sorted(impl)
+    if not hashes:
+        return None,[]
+    if len(hashes)>1:
+        identities={capture.identity({k:v for k,v in r.items() if k!="ann_date"})
+                    for r in impl.values()}
+        if len(identities)!=1:
+            return None,hashes
+        try:
+            imp=capture.parse_day(impl[hashes[0]]["imp_ann_date"])
+            dates=[capture.parse_day(r["ann_date"]) for r in impl.values()]
+            if imp is None or any(d is None or d>imp for d in dates):
+                return None,hashes
+        except (KeyError,TypeError,ValueError):
+            return None,hashes
+    return impl[hashes[0]],hashes
+
+
 def candidate(code,day,prior,current,rows,withholding,source):
     """Only narrow, explicit gross cash/share events with compatible factors."""
     def blocked(reason):
@@ -31,10 +57,8 @@ def candidate(code,day,prior,current,rows,withholding,source):
     before_day,before_factor,prev_close=prior
     _,after_factor,_=current
     if before_factor is None or after_factor is None:return blocked("missing_factor")
-    # Preserve conflicts. Exact duplicate rows can be deduplicated for interpretation.
-    impl={capture.identity(r):r for r in rows if r["div_proc"]=="实施"}
-    if len(impl)!=1:return blocked("missing_or_conflicting_implemented_dividend")
-    row=next(iter(impl.values()))
+    row,hashes=equivalent_implementation(rows)
+    if row is None:return blocked("missing_or_conflicting_implemented_dividend")
     try:
         record=capture.parse_day(row["record_date"])
         imp=capture.parse_day(row["imp_ann_date"])
@@ -57,13 +81,17 @@ def candidate(code,day,prior,current,rows,withholding,source):
         observed=after_factor/before_factor
         if isclose(observed,1.,rel_tol=1e-9) or not isclose(observed,expected,rel_tol=.005,abs_tol=1e-6):
             return blocked("factor_ratio_not_reconciled")
-        return {"code":code,"ex":day.isoformat(),"kind":"cash_bonus_same_day" if shares else "cash_only",
+        result={"code":code,"ex":day.isoformat(),"kind":"cash_bonus_same_day" if shares else "cash_only",
             "record":record.isoformat(),"pay":(pay or day).isoformat(),
             "shares_tradable_on":share_day.isoformat() if shares else None,
             "cash_per_old_share_gross":gross,"cash_per_old_share_net":gross*(1-withholding),
             "share_multiplier":1+shares,"factor_before":before_factor,"factor_after":after_factor,
             "factor_ratio_expected":expected,"factor_ratio_observed":observed,
             "source_ref":source,"raw_row_sha256":capture.identity(row)}
+        if len(hashes)>1:
+            result["raw_row_sha256s"]=hashes
+            result["implementation_equivalence"]="ann_date_only"
+        return result
     except (KeyError,TypeError,ValueError,ZeroDivisionError):
         return blocked("invalid_or_missing_distribution_fields")
 

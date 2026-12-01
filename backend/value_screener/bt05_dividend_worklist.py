@@ -32,7 +32,9 @@ def diagnose(rows):
         reason = "multiple_implementations_economic_fields_differ"
     else:
         reason = "multiple_implementations_same_economic_fields_review"
+    representative,hashes=reconcile.equivalent_implementation(rows)
     return {"diagnostic":reason, "matching_rows":len(rows),
+            "ann_date_only_equivalent":representative is not None and len(hashes)>1,
             "distinct_implemented_rows":len(distinct),
             "varying_economic_fields":varying,
             "raw_rows":[{"sha256":capture.identity(r),"row":r} for r in rows]}
@@ -65,9 +67,16 @@ def build(candidate, raw, calendar):
         keys.add(key)
         detail = diagnose([r for r in by_day[key[1]] if r["ts_code"]==key[0]])
         if event["kind"]!="blocked":
-            if (detail["distinct_implemented_rows"]!=1 or
-                event.get("raw_row_sha256") not in {r["sha256"] for r in detail["raw_rows"] if r["row"]["div_proc"]=="实施"}):
+            representative,hashes=reconcile.equivalent_implementation(
+                [r["row"] for r in detail["raw_rows"]])
+            if representative is None or event.get("raw_row_sha256")!=capture.identity(representative):
                 raise ValueError("Candidate raw implementation mismatch")
+            if len(hashes)>1:
+                if (event.get("implementation_equivalence")!="ann_date_only" or
+                    event.get("raw_row_sha256s")!=hashes):
+                    raise ValueError("Candidate equivalent implementation lineage mismatch")
+            elif "raw_row_sha256s" in event or "implementation_equivalence" in event:
+                raise ValueError("Unexpected equivalent implementation lineage")
         rows.append({"candidate":event,"provider_evidence":detail,
                      "review_state":"blocked" if event["kind"]=="blocked" else "pending_review",
                      "issuer_announcement_required":True})

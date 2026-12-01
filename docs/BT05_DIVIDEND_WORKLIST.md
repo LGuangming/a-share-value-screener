@@ -21,3 +21,7 @@ signal shards, summary, source hashes and resource logs. Signal counts are not
 strategy returns. Only execute BT05 after candidate-bound reviewed actions and
 preflight; unresolved events remain blocked. Never automatically approve all
 cash-only events, silently drop affected holdings or publish pilot results.
+
+## F2 — ann_date-only implementation equivalence
+
+Actual worklist /opt/ashare/backtest/bt05-f-9o0Y6w showed 104 unique implementations and two pairs differing only in ann_date (601686.SH and 003035.SZ). Empty January response: 2025-01-02. F2 only groups full-payload-identical implementations after excluding ann_date, and requires valid announcement dates no later than the common implementation date. All source hashes are retained; factor check, cash assumption and operator review unchanged. Rebuild into NEW candidate and worklist files after exact CI, compare the 104 unaffected candidate IDs and both prior blocked keys; no raw edits. The two events may still fail another validation. Differential ex-price handling is not added here; the existing factor tolerance is unchanged and cannot certify differential distributions. Review the new candidate hash independently; never reuse an older approval.
