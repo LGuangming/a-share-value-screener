@@ -57,8 +57,12 @@ def run(x):
         with capture.archive_lock(root,"pipeline"):
             receipt=p3.readiness.inspect(x.snapshot,x.snapshot_sha,x.weekend,x.raw,day)
             (x.output/"readiness.json").write_text(json.dumps(receipt,indent=2)+"\n")
-            p3.source_gate(receipt)
             s.require(receipt["financial_cutoff"]==cutoff,"active financial base changed")
+            if receipt["decision"]=="NEW_RAW_FILES_REVIEW":
+                return {"status":"FINANCIAL_REVIEW_REQUIRED","reason":"new raw financial sources",
+                        "scan_day":day,"active_day":state["active_day"],
+                        "readiness_sha256":s.sha((x.output/"readiness.json").read_bytes())}
+            p3.source_gate(receipt)
             worker_credentials()
             try:
                 plan=capture.discover(root,work,today,cutoff,[],[])
@@ -71,7 +75,7 @@ def run(x):
                             "active_day":state["active_day"],"disclosure_events":plan["events"],
                             "disclosure_plan_sha256":approval,"capture":collected,
                             "financial_source_coverage_certified":False}
-                    if collected["status"]!="RETRY_REQUIRED":
+                    if collected["status"]=="COMPLETE":
                         result["sealed"]=capture.seal(work,approval)
                     return result
             finally:
