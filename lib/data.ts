@@ -139,15 +139,26 @@ const cachedScreening = unstable_cache(readScreeningRows, ["strategy-screen-rows
 
 export async function latestSnapshot(): Promise<{ snapshot: Snapshot | null; error: string | null }> {
   try {
-    return await cachedSnapshot();
+    // A display pointer may switch or roll back while legacy scan data is replaced.
+    // Never serve a stale legacy date in standardized mode.
+    return await (process.env.FIN24_READ_MODE==="standardized" ? readLatestSnapshot() : cachedSnapshot());
   } catch {
     return { snapshot: null, error: "筛选数据暂不可用，请稍后重试。" };
   }
 }
-export async function screeningRowsStatus(day: string, strategy: string = "netnet_v1"):
+export async function screeningRowsStatus(day: string, strategy: string = "netnet_v1", expectedRows?: number):
   Promise<{ rows: ScreenerRow[]; error: string | null }> {
   try {
-    return { rows: await cachedScreening(day, strategy), error: null };
+    // Date-only caching cannot distinguish a same-day replacement or rollback.
+    // Preserve the old cache behavior for legacy/shadow mode, but read the
+    // actual publication in standardized mode and reject an incomplete grid.
+    const rows = await (process.env.FIN24_READ_MODE==="standardized"
+      ? readScreeningRows(day,strategy) : cachedScreening(day,strategy));
+    if(expectedRows!==undefined && rows.length!==expectedRows){
+      console.error("Published screen row count mismatch", {day,strategy,expectedRows,actualRows:rows.length});
+      return {rows:[],error:"已发布筛选记录数量不一致，请稍后重试。"};
+    }
+    return { rows, error: null };
   } catch {
     return { rows: [], error: "股票筛选结果暂不可用，请稍后重试。" };
   }
