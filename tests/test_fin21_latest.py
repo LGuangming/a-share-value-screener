@@ -386,6 +386,18 @@ class LatestTests(unittest.TestCase):
 
 
 
+    def test_fin24_homepage_rejects_empty_or_stale_screen(self):
+        from scripts.fin24_lab_http import homepage_counts
+        meta={"asof":"2026-11-28","market_date":"2026-11-30","snapshot_id":"a"*64}
+        label="行情 2026-11-30 · 财务截止 2026-11-28 · 快照 aaaaaaaaaaaa · 已发布候选覆盖 "
+        good=("<p>当前筛选 7 / 3,193 只</p><p>"+label+"7/7</p>").encode()
+        empty=("<p>当前筛选 0 / 0 只</p><p>"+label+"0/0</p>").encode()
+        self.assertTrue(homepage_counts(good,meta,3193,7,7)["pass"])
+        self.assertFalse(homepage_counts(empty,meta,3193,7,7)["pass"])
+        self.assertFalse(homepage_counts(good.replace(b"2026-11-30",b"2026-11-27"),meta,3193,7,7)["pass"])
+        self.assertFalse(homepage_counts(b"<script>"+good+b"</script>"+empty,meta,3193,7,7)["pass"])
+        self.assertFalse(homepage_counts(good.replace(b"7/7",b"6/7"),meta,3193,7,7)["pass"])
+
     def test_fin24_next_session_date_gate(self):
         from scripts.fin24_next_session import validate_dates
         validate_dates("2026-11-30","2026-11-30","2026-11-27","2026-11-30")
