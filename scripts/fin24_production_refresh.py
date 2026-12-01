@@ -218,7 +218,7 @@ BEGIN
  OR EXISTS(SELECT 1 FROM fin24_display.display_rows d JOIN pg_temp.p3_in i USING(code)
  WHERE d.payload IS DISTINCT FROM (i.finance||jsonb_build_object('market',i.market)))
  THEN RAISE EXCEPTION 'reconstruction mismatch'; END IF;
- RAISE NOTICE 'P3: rows %, candidates %, covered %, finance reused %',screen_n,candidate_n,covered_n,n;
+ RAISE NOTICE 'P3: rows %, candidates %, covered %, finance versions inserted %',screen_n,candidate_n,covered_n,(SELECT finance_inserted FROM pg_temp.p3_counts);
 END $gate$;
 SELECT jsonb_build_object('snapshot_id',snapshot_id,'market_date',market_date,'asof',asof,
  'codes',codes,'finance_versions_inserted',(SELECT finance_inserted FROM pg_temp.p3_counts)) FROM fin24_display.snapshots
