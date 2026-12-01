@@ -72,6 +72,13 @@ jobs:
         env:
           PYTHONPATH: backend
         run: python -m unittest discover -s backend/tests -v
+      - name: FIN19 offline financial standardization and metric fixtures
+        run: |
+          python -m unittest discover -s tests -p test_fin19_standardize.py -v
+          python -m unittest discover -s tests -p test_fin24_financial_capture.py -v
+          python -m unittest discover -s tests -p test_fin24_metric_delta.py -v
+          python -m unittest discover -s tests -p test_fin19_metrics.py -v
+          python -m unittest discover -s tests -p test_fin19_quality.py -v
       - name: Registry manifest verification regression tests
         if: needs.scope.outputs.registry == 'true'
         run: |
@@ -171,6 +178,64 @@ jobs:
       - name: Install fixture-only Parquet generator
         run: |
           python -m pip install --only-binary=:all: 'duckdb==1.5.6'
+      - name: FIN19 V7 real Parquet quality fixture
+        run: |
+          python -c 'import duckdb'
+          python -m unittest discover -s tests -p test_fin19_quality.py -v
+      - name: FIN20 full Parquet snapshot and restoration fixture
+        run: python -m unittest discover -s tests -p test_fin20_archive.py -v
+      - name: FIN21 published snapshot and FIN24-B PostgreSQL shadow integration fixture
+        env:
+          FIN24_DB_URL: postgresql://fixture_admin:fixture_only@127.0.0.1:5432/ashare_test
+        run: |
+          psql --version
+          python -m unittest discover -s tests -p test_fin21_latest.py -v
+      - name: FIN21-H read-only PostgreSQL export fixture
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -o pipefail
+          cat tests/fin21_website_export_fixture.sql scripts/fin21_website_export.sql | docker exec -i "$FIXTURE_CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U fixture_admin -d ashare_test > /tmp/fin21-website.csv
+          python - <<'PY'
+          from pathlib import Path
+          from decimal import Decimal
+          from scripts.fin21_website_reconcile import read_website
+          r=read_website(Path("/tmp/fin21-website.csv"))
+          assert len(r)==16
+          assert r["000001.SZ","close_cny"]==("2026-11-27",Decimal("10"),1)
+          assert r["000001.SZ","revenue_ytd"]==("2026-03-31",Decimal("100"),1)
+          assert r["000001.SZ","parent_profit_ytd"]==("2026-03-31",Decimal("0"),1)
+          assert r["000001.SZ","operating_cashflow_ytd"]==("2025-12-31",Decimal("12"),1)
+          assert r["000002.SZ","close_cny"]==("2026-11-27",None,2)
+          assert r["000002.SZ","revenue_ytd"]==("2026-03-31",None,2)
+          assert r["000002.SZ","operating_cashflow_ytd"]==(None,None,0)
+          PY
+      - name: FIN21-H3 PE storage probe fixture
+        env:
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -o pipefail
+          cat tests/fin21_website_export_fixture.sql scripts/fin21_pe_storage_probe.sql | docker exec -i "$FIXTURE_CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U fixture_admin -d ashare_test > /tmp/fin21-pe-probe.csv
+          python - <<'PY'
+          from pathlib import Path
+          from scripts.fin21_followup import read_probe,probe_hint
+          from scripts.fin19_standardize import digest
+          p=Path("/tmp/fin21-pe-probe.csv")
+          r=read_probe(p,digest(p))
+          assert r["000001.SZ"]==("2026-11-27",1,"numeric_text","column_absent")
+          assert r["000002.SZ"]==("2026-11-27",2,"ambiguous","ambiguous")
+          assert probe_hint({"website_date":"2026-11-27"},r["000001.SZ"])=="numeric_raw_key_now_present_recheck_original_export"
+          PY
+      - name: FIN24-A unified financial reader contract
+        run: node --test tests/unified-financial-reader.test.cjs
+      - name: FIN24-D lab scripts syntax and isolation checks
+        run: |
+          for f in scripts/fin24_lab_vps.sh scripts/fin24_lab_loopback.sh scripts/fin24_lab_backup.sh scripts/fin24_lab_timer.sh; do bash -n "$f"; done
+          python -m py_compile scripts/fin24_lab.py scripts/fin24_lab_http.py scripts/fin24_lab_update.py scripts/fin24_next_session.py scripts/fin24_daily_readiness.py scripts/fin24_market_preview.py scripts/fin24_finance_refresh.py scripts/fin24_financial_capture.py scripts/fin24_daily_capture_contract.py scripts/fin24_metric_delta.py scripts/fin24_split_storage_proof.py scripts/fin24_display_lab.py scripts/fin24_dual_sync.py
+      - name: FIN24-C shadow website reader and restricted PostgreSQL integration
+        env:
+          FIN24_DB_URL: postgresql://fixture_admin:fixture_only@127.0.0.1:5432/ashare_test
+        run: node --test tests/fin24-shadow.test.cjs
       - name: Archive storage and real Parquet compatibility tests
         env:
           ARCHIVE_TEST_FIXTURES: '1'

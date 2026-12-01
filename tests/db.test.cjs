@@ -90,3 +90,34 @@ test("real PostgreSQL: restricted reader, parameterized queries and application 
     assert.equal((await data.comparisonDirectory()).stocks.length,1);
   }finally{if(reader)await reader.close();await admin.end();}
 });
+
+test("standardized dashboard ignores stale day/empty caches, rejects incomplete publication",async()=>{
+  const old=process.env.FIN24_READ_MODE;
+  let day="2026-11-30", published=0;
+  const read=async(strings,...values)=>{
+    const sql=strings.join("?");
+    if(sql.includes("FROM job_runs WHERE"))return [{trade_date:day,finished_at:"2026-11-30T12:00:00Z",metrics:{rows_published:1}}];
+    if(sql.includes("FROM screen_results r JOIN stocks"))return values[0]===day&&published?[{ts_code:"000001.SZ",trade_date:day,is_candidate:true}]:[];
+    throw Error("unexpected query");
+  };
+  const data=load("data",{"./db":{connection:()=>read},"./company-research":{},
+    "next/cache":{unstable_cache:fn=>{const values=new Map();return async(...args)=>{
+      const key=JSON.stringify(args);if(!values.has(key))values.set(key,await fn(...args));return values.get(key);
+    };}}});
+  try{
+    process.env.FIN24_READ_MODE="legacy";
+    assert.equal((await data.latestSnapshot()).snapshot.trade_date,"2026-11-30");
+    assert.equal((await data.screeningRowsStatus(day)).rows.length,0);
+    day="2026-11-27";published=1;process.env.FIN24_READ_MODE="standardized";
+    assert.equal((await data.latestSnapshot()).snapshot.trade_date,day);
+    assert.equal((await data.screeningRowsStatus(day,"netnet_v1",1)).rows.length,1);
+    day="2026-11-30";
+    assert.equal((await data.latestSnapshot()).snapshot.trade_date,day);
+    assert.equal((await data.screeningRowsStatus(day,"netnet_v1",1)).rows.length,1);
+    published=0;
+    const bad=await data.screeningRowsStatus(day,"netnet_v1",1);
+    assert.equal(bad.rows.length,0);assert.match(bad.error,/数量不一致/);
+    published=1;
+    assert.equal((await data.screeningRowsStatus(day,"netnet_v1",1)).rows[0].is_candidate,true);
+  }finally{if(old===undefined)delete process.env.FIN24_READ_MODE;else process.env.FIN24_READ_MODE=old;}
+});
