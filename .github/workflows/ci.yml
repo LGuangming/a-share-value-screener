@@ -190,6 +190,7 @@ jobs:
         run: |
           psql --version
           python -m unittest discover -s tests -p test_fin21_latest.py -v
+          python -m unittest discover -s tests -p test_fin22_historical_evidence.py -v
       - name: FIN21-H read-only PostgreSQL export fixture
         env:
           FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
