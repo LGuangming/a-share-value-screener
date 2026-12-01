@@ -20,7 +20,12 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const { snapshot, error } = await latestSnapshot();
   // Only Net-Net has a published scanner. Other strategies display their own
   // condition catalog, not re-labeled Net-Net candidates.
-  const scan = snapshot ? await screeningRowsStatus(snapshot.trade_date, "netnet_v1") : { rows: [], error: null };
+  const publishedCount=snapshot?.metrics.rows_published;
+  const expectedRows=process.env.FIN24_READ_MODE==="standardized" &&
+    snapshot?.metrics.screen_scope==="all_sh_sz_mainboard" &&
+    typeof publishedCount==="number" && Number.isSafeInteger(publishedCount) && publishedCount>=0
+      ? publishedCount : undefined;
+  const scan = snapshot ? await screeningRowsStatus(snapshot.trade_date, "netnet_v1",expectedRows) : { rows: [], error: null };
   const rows = scan.rows;
   const shadow = snapshot&&!scan.error?await shadowScreen(snapshot.trade_date):{state:"disabled" as const};
   const groups: SummaryGroup[] = await Promise.all(strategies.map(async (strategy): Promise<SummaryGroup> => {
