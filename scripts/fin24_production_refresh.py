@@ -53,6 +53,8 @@ BEGIN READ ONLY;
 SELECT jsonb_build_object('db',current_database(),'user',current_user,
  'owner',(SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname='fin24_display'),
  'pointer',(SELECT snapshot_id FROM fin24_display.pointer WHERE singleton),
+ 'active_day',(SELECT market_date FROM fin24_display.snapshots s JOIN fin24_display.pointer p USING(snapshot_id) WHERE p.singleton),
+ 'active_asof',(SELECT asof FROM fin24_display.snapshots s JOIN fin24_display.pointer p USING(snapshot_id) WHERE p.singleton),
  'scan_day',(SELECT trade_date FROM public.job_runs WHERE job_type='daily_scan'
  AND status='success' ORDER BY finished_at DESC LIMIT 1));
 COMMIT;
@@ -231,44 +233,50 @@ def main():
     s.require(not x.apply or all((x.preview,x.preview_sha,x.disclosure_work,x.disclosure_plan_sha)),
               "apply requires a reviewed preview and same-day disclosure evidence")
     with pipeline_lock():
-        before=current()
-        s.require(before["db"]=="ashare" and before["user"]=="postgres" and before["owner"]=="fin24_display_owner"
-                  and before["pointer"]==x.expected_current,"production identity/CAS")
-        day=s.iso(before["scan_day"])
-        x.output.mkdir(parents=True,exist_ok=False)
-        def inspect():
-            r=readiness.inspect(x.snapshot,x.snapshot_sha,x.weekend,x.raw,day)
-            source_gate(r)
-            return r
-        receipt=inspect()
-        (x.output/"readiness.json").write_text(s.canonical(receipt)+"\n")
-        s.require(bool(x.preview)==bool(x.preview_sha),"preview path and approval required together")
-        if not x.preview:
-            x.preview=x.output/"market-preview"
-            preview.build(x.base,x.source_sha,x.raw,day,x.preview)
-            x.preview_sha=s.sha((x.preview/"manifest.json").read_bytes())
-        manifest=s.decode(s.pinned(x.preview/"manifest.json",x.preview_sha))
-        s.require(manifest["market_evidence"]==receipt["market"]["evidence"] and
-                  manifest["source_fin20_sha256"]==x.snapshot_sha,
-                  "preview evidence does not match current committed sources")
-        selected=None
-        for meta,rows in display.inputs(x):
-            if meta["market_date"]==day: selected=(meta,rows)
-        s.require(selected is not None,"preview does not match production date")
-        s.require(inspect()==receipt,"financial or market inputs changed")
-        if x.apply:
-            plan,_=capture.load_plan(x.disclosure_work,x.disclosure_plan_sha)
-            disclosure_gate(plan,day,selected[0]["asof"])
-        result=s.decode(db(make_sql(*selected,x.expected_current,commit=x.apply)))
-        after=current()
-        s.require(after["pointer"]==(result["snapshot_id"] if x.apply else before["pointer"]),
-                  "post-transaction pointer mismatch")
-        result.update({"status":"APPLIED" if x.apply else "REHEARSAL_ROLLED_BACK",
-                       "previous_snapshot":before["pointer"],"active_after":after["pointer"],
-                       "financial_freshness_certified":False,"listing_certified":False,
-                       "pit_certified":False,"market_preview_sha":x.preview_sha})
-        (x.output/"report.json").write_text(json.dumps(result,indent=2)+"\n")
-        print(json.dumps(result,indent=2))
+        return refresh(x)
+
+
+def refresh(x):
+    # Caller holds the production pipeline lock for the entire operation.
+    before=current()
+    s.require(before["db"]=="ashare" and before["user"]=="postgres" and before["owner"]=="fin24_display_owner"
+              and before["pointer"]==x.expected_current,"production identity/CAS")
+    day=s.iso(before["scan_day"])
+    x.output.mkdir(parents=True,exist_ok=False)
+    def inspect():
+        r=readiness.inspect(x.snapshot,x.snapshot_sha,x.weekend,x.raw,day)
+        source_gate(r)
+        return r
+    receipt=inspect()
+    (x.output/"readiness.json").write_text(s.canonical(receipt)+"\n")
+    s.require(bool(x.preview)==bool(x.preview_sha),"preview path and approval required together")
+    if not x.preview:
+        x.preview=x.output/"market-preview"
+        preview.build(x.base,x.source_sha,x.raw,day,x.preview)
+        x.preview_sha=s.sha((x.preview/"manifest.json").read_bytes())
+    manifest=s.decode(s.pinned(x.preview/"manifest.json",x.preview_sha))
+    s.require(manifest["market_evidence"]==receipt["market"]["evidence"] and
+              manifest["source_fin20_sha256"]==x.snapshot_sha,
+              "preview evidence does not match current committed sources")
+    selected=None
+    for meta,rows in display.inputs(x):
+        if meta["market_date"]==day: selected=(meta,rows)
+    s.require(selected is not None,"preview does not match production date")
+    s.require(inspect()==receipt,"financial or market inputs changed")
+    if x.apply:
+        plan,_=capture.load_plan(x.disclosure_work,x.disclosure_plan_sha)
+        disclosure_gate(plan,day,selected[0]["asof"])
+    result=s.decode(db(make_sql(*selected,x.expected_current,commit=x.apply)))
+    after=current()
+    s.require(after["pointer"]==(result["snapshot_id"] if x.apply else before["pointer"]),
+              "post-transaction pointer mismatch")
+    result.update({"status":"APPLIED" if x.apply else "REHEARSAL_ROLLED_BACK",
+                   "previous_snapshot":before["pointer"],"active_after":after["pointer"],
+                   "financial_freshness_certified":False,"listing_certified":False,
+                   "pit_certified":False,"market_preview_sha":x.preview_sha})
+    (x.output/"report.json").write_text(json.dumps(result,indent=2)+"\n")
+    print(json.dumps(result,indent=2))
+    return result
 
 if __name__=="__main__":
     main()
