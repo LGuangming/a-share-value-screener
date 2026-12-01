@@ -62,9 +62,20 @@ def run(x):
             worker_credentials()
             try:
                 plan=capture.discover(root,work,today,cutoff,[],[])
+                approval=s.sha((work/"plan.json").read_bytes())
+                if plan["events"] or plan["tasks"]:
+                    # Bounded first batch, keep immutable response evidence. A separate
+                    # reviewed financial build must authorize raw publication and new base.
+                    collected=capture.collect(work,approval,80)
+                    result={"status":"FINANCIAL_REVIEW_REQUIRED","scan_day":day,
+                            "active_day":state["active_day"],"disclosure_events":plan["events"],
+                            "disclosure_plan_sha256":approval,"capture":collected,
+                            "financial_source_coverage_certified":False}
+                    if collected["status"]!="RETRY_REQUIRED":
+                        result["sealed"]=capture.seal(work,approval)
+                    return result
             finally:
                 os.environ.pop("TUSHARE_TOKEN",None)
-            approval=s.sha((work/"plan.json").read_bytes())
             p3.disclosure_gate(plan,today,cutoff)
             args=SimpleNamespace(**vars(x))
             args.expected_current=state["pointer"]
@@ -97,6 +108,8 @@ def main():
     if x.output.exists():
         (x.output/"daily-report.json").write_text(json.dumps(result,indent=2)+"\n")
     print(json.dumps(result,indent=2))
+    if result["status"]=="FINANCIAL_REVIEW_REQUIRED":
+        raise SystemExit(3)
 
 if __name__=="__main__":
     main()
