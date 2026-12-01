@@ -30,3 +30,16 @@ verify it exists on VPS. No production writes, no token, no automated PIT
 certification, no factor output. Next: resolve version-date and vintage
 coverage with source evidence; design causal statement selection and
 market-session joins with adversarial regression tests separately.
+
+## A2 version breakdown after real A1 acceptance
+
+VPS A1 (2026-12-01): 39,333 observed 2024 statement groups, all blocked
+by broad multiple_payloads_review; FIN20 verification passed, elapsed
+189.12s, process peak 396080 KiB. This does not show that all groups have
+numerical conflicts. Run the same bounded command with --version-breakdown
+and a NEW output filename. A2 reconciles exact FIN19 group_quality rows
+against raw ledger version counts, splits prior-day and on/after-signal
+candidate dates, and reports classifications and nonexclusive flags for
+latest prior groups (legacy overlap, type conflicts, revision flags).
+It does not select values, resolve cross-type overlap, establish vintage
+history, or unblock any strategy. All 39,333 A1 classifications remain.

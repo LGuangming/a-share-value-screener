@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
 import duckdb
-from scripts.fin22_historical_evidence import audit, classify
+from scripts.fin22_historical_evidence import audit, classify, version_breakdown
 
 D = date(2025, 1, 15)
 
@@ -60,6 +60,28 @@ class HistoricalEvidenceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(c, date(2020,1,1), date(2024,9,30), D)
 
+
+    def test_version_breakdown_reconciles_and_never_selects(self):
+        with duckdb.connect(":memory:") as c:
+            c.execute("CREATE TABLE versions(api VARCHAR,code VARCHAR,period VARCHAR,report_type VARCHAR,comp_type VARCHAR,end_type VARCHAR,candidate_date VARCHAR,flags VARCHAR)")
+            c.execute("""INSERT INTO versions VALUES
+              ('income','600001.SH','20240930','1','1','1','20241030','[]'),
+              ('income','600001.SH','20240930','1','1','1','20241030','[]'),
+              ('income','600001.SH','20240930','1','1','','20241030','[]'),
+              ('income','600001.SH','20240930','1','1','1','20250115','[]'),
+              ('income','600002.SH','20240930','1','1','1','20241030','["updated_version_lineage_unverified"]')""")
+            c.execute("CREATE TABLE group_quality AS SELECT api,code,period,report_type,comp_type,end_type,candidate_date,count(*) versions,CASE WHEN count(*)=2 THEN 'metadata_only' ELSE 'single_distinct_payload' END classification FROM versions GROUP BY ALL")
+            r=version_breakdown(c,date(2024,9,30),date(2024,9,30),D,2,5)
+            self.assertEqual(r["totals"]["exact_groups"],4)
+            self.assertEqual(r["totals"]["on_or_after_signal_exact_groups"],1)
+            self.assertEqual(r["prior_day_exact_group_classifications"]["metadata_only"],1)
+            flags=r["statement_group_flags_nonexclusive"]
+            self.assertEqual(flags["latest_prior_legacy_overlap_review"],1)
+            self.assertEqual(flags["latest_prior_revision_flag_present"],1)
+            self.assertFalse(r["causal_selection_performed"])
+            c.execute("UPDATE group_quality SET versions=999 WHERE classification='metadata_only'")
+            with self.assertRaises(ValueError):
+                version_breakdown(c,date(2024,9,30),date(2024,9,30),D,2,5)
 
 if __name__ == "__main__":
     unittest.main()
