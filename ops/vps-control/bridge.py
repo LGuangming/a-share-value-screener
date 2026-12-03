@@ -30,11 +30,11 @@ PROFILE=re.compile(r"[a-z][a-z0-9_-]{0,39}\Z")
 REPO=re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 MAX_RESPONSE=2_000_000
 TTL=900
-VERSION=4  # V2.2 feature generation; wire protocol remains v1
+VERSION=5  # V3 H1 fixed profiles; wire protocol remains v1
 LANES={"research","collection"}
 SPOOL=Path("/var/lib/ashare-control-spool")
 READ_TASKS={"capabilities","data_inventory","backtest_status","task_status","task_logs","docker_status","deployment_status","maintenance_status"}
-REPORT_KINDS={"preflight","signals","portfolio","walk","progress","containers","deployment","maintenance","runtime","security_audit","reference_capture","dividend_capture"}
+REPORT_KINDS={"preflight","signals","portfolio","walk","progress","containers","deployment","maintenance","runtime","security_audit","reference_capture","dividend_capture","h1_reconcile"}
 INVENTORY_KINDS={"market","security","dividend","reference"}
 MAX_REPORT_BYTES=4*1024*1024
 MAX_ENTRIES=20000
@@ -266,7 +266,7 @@ def clean_report(kind,doc):
         out["results"]={}
         fields=("total_return","annualized_return","max_drawdown","closed_trades","win_rate","profit_factor",
                 "sharpe_zero_rf","completed_sessions","fees_paid","traded_notional","open_positions","stale_mark_count",
-                "blocked_buys","blocked_sell_attempts","dividend_receivable","corporate_actions")
+                "blocked_buys","blocked_sell_attempts","dividend_receivable","corporate_actions","net_dividends_recognized","net_dividends_paid")
         for name in ("ma_trend_research_v0","oversold_reversion_v0"):
             x=doc.get("results",{}).get(name)
             if isinstance(x,dict):out["results"][name]=numeric(x.get("metrics",{}),fields)
@@ -274,10 +274,13 @@ def clean_report(kind,doc):
         if doc.get("status")!="BT05_WALK_FORWARD_ENGINEERING_ONLY":raise ValueError("Unexpected walk status")
         out["aggregate"]={k:numeric(v,("total_folds","selected_folds","unselected_folds","positive_excess_folds","mean_fold_excess_return"))
             for k,v in doc.get("aggregate",{}).items() if k in ("ma_trend_research_v0","oversold_reversion_v0") and isinstance(v,dict)}
+    elif kind=="h1_reconcile":
+        if doc.get("status")!="BT05_H1_RECONCILE_V1":raise ValueError("Invalid H1 reconcile report")
+        out.update(numeric(doc,("factor_changes","implemented_rows","candidate","blocked","cash_only","cash_bonus_same_day","other")))
     elif kind=="progress":
         if doc.get("status") not in ("running","completed","failed","blocked","timeout"):raise ValueError("Unknown progress")
         out["state"]=doc["status"]
-        if doc.get("stage") in ("reference","dividend","preflight","signals","portfolio","walk"):out["stage"]=doc["stage"]
+        if doc.get("stage") in ("reference","dividend","preflight","signals","portfolio","walk","reconcile"):out["stage"]=doc["stage"]
         out.update(numeric(doc,("completed","total","elapsed_seconds","exit_code","peak_rss_kib")))
     elif kind=="dividend_capture":
         if doc.get("status")!="BT05_DIVIDEND_CAPTURE_V1" or doc.get("state") not in ("running","partial","failed","capture_complete","budget_exhausted"):
@@ -355,7 +358,7 @@ def diagnostics(doc,cfg,state):
                            **numeric(previous,("exit_code","elapsed_seconds"))})
         return {"status":"completed","recent_tasks":result,"running_jobs_observable_while_busy":bool(cfg.get("async_profiles"))}
     spec=cfg.get("reports",{}).get(doc["report"])
-    allowed={"backtest_status":{"preflight","signals","portfolio","walk"},"task_logs":{"progress"},
+    allowed={"backtest_status":{"preflight","signals","portfolio","walk","h1_reconcile"},"task_logs":{"progress"},
              "docker_status":{"containers"},"deployment_status":{"deployment"},
              "maintenance_status":{"maintenance","runtime","security_audit","reference_capture","dividend_capture"}}[task]
     if not spec or spec["kind"] not in allowed:return {"status":"rejected","reason":"report_not_locally_enabled"}

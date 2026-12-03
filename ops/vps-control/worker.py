@@ -25,7 +25,7 @@ def config(path,lane):
         allowed=Path("/opt/ashare-control/profiles")
         script=bridge.trusted_file(v["script"],True)
         if not script.is_relative_to(allowed):raise ValueError("Untrusted worker profile")
-        if lane=="collection" and (k not in ("collect-reference","collect-dividend") or script!=allowed/k):
+        if lane=="collection" and (k not in ("collect-reference","collect-dividend","collect-dividend-full") or script!=allowed/k):
             raise ValueError("Collection worker accepts only fixed collection wrappers")
     return d
 
