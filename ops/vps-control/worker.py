@@ -20,11 +20,13 @@ def config(path,lane):
         raise ValueError("Invalid local worker config")
     if not isinstance(d["profiles"],dict) or len(d["profiles"])>16:raise ValueError("Invalid profiles")
     for k,v in d["profiles"].items():
-        if not bridge.PROFILE.fullmatch(k) or set(v)!={"script","timeout_seconds"} or type(v["timeout_seconds"]) is not int or not 1<=v["timeout_seconds"]<=7200:
+        if not bridge.PROFILE.fullmatch(k) or set(v)!={"script","timeout_seconds"} or type(v["timeout_seconds"]) is not int or not 1<=v["timeout_seconds"]<=(43200 if lane=="research" and k=="bt05-h1-v5-baseline" else 7200):
             raise ValueError("Invalid local worker profile")
         allowed=Path("/opt/ashare-control/profiles")
         script=bridge.trusted_file(v["script"],True)
         if not script.is_relative_to(allowed):raise ValueError("Untrusted worker profile")
+        if k=="bt05-h1-v5-baseline" and (lane!="research" or script!=allowed/k):
+            raise ValueError("V5 requires fixed research wrapper")
         if lane=="collection" and (k not in ("collect-reference","collect-dividend","collect-dividend-full") or script!=allowed/k):
             raise ValueError("Collection worker accepts only fixed collection wrappers")
     return d
