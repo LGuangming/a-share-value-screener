@@ -38,7 +38,7 @@ assert d["revision"]=="78336d3de795479d172811de616a18d30747d416"
 d.update(revision=rev,backend=backend,backend_sha256=digest)
 Path(out).write_text(json.dumps(d,indent=2)+"\n")
 PY
-install -o root -g ashare-research -m 0640 "$tmp" "$cfg"
+install -o root -g "$(id -gn ashare-research)" -m 0640 "$tmp" "$cfg"
 install -o root -g root -m 0644 "$here/h1_v5_runner.py" "$runner"
 install -o root -g root -m 0644 "$here/h1-v5.service" "$unit"
 runuser -u ashare-research -- "$py" -I -B -c 'import sys;sys.path.insert(0,"/opt/ashare-control");import h1_v5_runner as h;h.load("baseline")'
