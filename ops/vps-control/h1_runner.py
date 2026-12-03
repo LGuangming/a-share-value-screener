@@ -22,7 +22,7 @@ REF=Path("/etc/ashare-control/bt05-h1-reference")
 START=date(2020,7,1)
 END=date(2025,12,31)
 WARMUP=date(2020,1,1)
-REV="6b677deb7931d36bcb58961e4b9d1f7e1e50e70e"
+REV="0a944dd40c772f06dd24d6b1b637b5d90f5d150b"
 DAILY=1600
 EXECUTION={"initial_cash":100000,"max_positions":5,"holding_sessions":10,"lot_size":100,
            "commission_rate":.0003,"min_commission":5,"sell_tax_rate":.0005,
@@ -132,7 +132,7 @@ def research(stage,d):
         if p.exists():
             if json.loads(p.read_text())!=doc:raise ValueError("H1 contract changed")
         else:write_new(p,doc)
-    immutable(WORK/"contract.json",contract)
+    immutable(WORK/"contract-v2.json",contract)
     immutable(WORK/"config.json",EXECUTION)
     env={"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","PYTHONPATH":d["backend"],
          "PYTHONDONTWRITEBYTECODE":"1","PYTHONNOUSERSITE":"1","TMPDIR":str(WORK/"scratch")}
@@ -178,8 +178,8 @@ def research(stage,d):
                 "cash_only":counts["cash_only"],"cash_bonus_same_day":counts["cash_bonus_same_day"],
                 "other":sum(v for k,v in counts.items() if k not in ("cash_only","cash_bonus_same_day","blocked"))})
             h=sha256(candidate)
-            # Provider mode deliberately supports only cash-only + blocked. No
-            # silent event removal or conversion of bonus events to cash.
+            # Provider mode also supports reconciled same-day bonus shares.
+            # Preserve explicit blocked events and fractional-share hard stops.
             provider_document(candidate,h)
             action=["--actions",str(candidate),"--provider-candidate-sha256",h]
             phase="preflight"
@@ -214,6 +214,10 @@ def research(stage,d):
                 "results":{k:{"metrics":v} for k,v in safe["results"].items()}})
             state(phase,"completed",0);return 0
         except Exception:
+            import traceback
+            # Private local diagnostics, never passed through Bridge reports.
+            with (WORK/"baseline-error-latest.log").open("w") as f:
+                traceback.print_exc(file=f)
             state(phase,"blocked" if phase=="reconcile" else "failed",2)
             return 2
 
