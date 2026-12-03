@@ -17,3 +17,4 @@ jobs:
       - run: python3 -m py_compile ops/vps-control/worker.py
       - run: bash -n ops/vps-control/install-h1-v5.sh && bash -n ops/vps-control/register-h1-v5.sh && bash -n ops/vps-control/profiles/bt05-h1-v5-baseline
       - run: python3 -m unittest discover -s ops/vps-control -p 'test_worker_v5.py' -v
+      - run: bash -n ops/vps-control/deploy-h1-v5.sh
