@@ -79,6 +79,34 @@ class ProviderActionsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Actions.load(p,sessions[:2],sessions[1],sessions[1],sha256(p))
 
+    def test_pure_bonus_float_roundoff_does_not_relax_factor_gate(self):
+        with TemporaryDirectory() as d:
+            p=Path(d)/"candidate.json"
+            doc=self.fixture()
+            row=doc["events"][0]
+            row.update(kind="cash_bonus_delayed",share_multiplier=1.4,
+                       shares_tradable_on="2025-01-24",cash_per_old_share_gross=0.,
+                       cash_per_old_share_net=0.,factor_before=1.4838,factor_after=2.0776,
+                       factor_ratio_expected=1.3999999999999997,
+                       factor_ratio_observed=2.0776/1.4838)
+            def save():
+                row["id"]=identity({k:v for k,v in row.items() if k!="id"})
+                p.write_text(json.dumps(doc))
+            save()
+            sessions=[date(2025,1,i) for i in (22,23,24)]
+            a,_=Actions.load(p,sessions,sessions[1],sessions[2],sha256(p))
+            self.assertEqual(a.by_ex[sessions[1]]["601686.SH"].share_multiplier,1.4)
+            row["factor_ratio_expected"]=1.399
+            save()
+            with self.assertRaisesRegex(ValueError,"Invalid provider share availability or multiplier"):
+                provider_document(p,sha256(p))
+            row["factor_ratio_expected"]=1.4
+            row["factor_after"]=2.2
+            row["factor_ratio_observed"]=2.2/1.4838
+            save()
+            with self.assertRaisesRegex(ValueError,"Invalid provider cash/share candidate"):
+                provider_document(p,sha256(p))
+
     def test_invalid_event_and_unsupported_kind_rejected(self):
         with TemporaryDirectory() as d:
             p=Path(d)/"candidate.json"

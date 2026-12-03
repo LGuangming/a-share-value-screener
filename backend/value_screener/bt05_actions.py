@@ -92,7 +92,8 @@ def provider_document(path,expected_hash):
                 ex=date.fromisoformat(row["ex"])
                 if (multiplier<=1 or listing is None or listing<ex
                         or (row["kind"]=="cash_bonus_same_day")!=(listing==ex)
-                        or expected<multiplier or (gross==0 and not isclose(expected,multiplier,rel_tol=1e-9))):
+                        or (expected<multiplier and not isclose(expected,multiplier,rel_tol=1e-12,abs_tol=0.))
+                        or (gross==0 and not isclose(expected,multiplier,rel_tol=1e-9))):
                     raise ValueError("Invalid provider share availability or multiplier")
             # Reuse the portfolio action contract. Calendar adjacency is
             # independently checked by Actions.load. Fractional entitlements
