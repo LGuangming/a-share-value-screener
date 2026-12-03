@@ -13,4 +13,4 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s ops/vps-control -p 'test_release_*.py' -v
-      - run: python3 -m py_compile ops/vps-control/release_git.py ops/vps-control/release_ci.py ops/vps-control/release_api.py
+      - run: python3 -m py_compile ops/vps-control/release_*.py ops/vps-control/h1_v5_runner.py
