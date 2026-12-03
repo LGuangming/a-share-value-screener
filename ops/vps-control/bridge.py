@@ -266,7 +266,7 @@ def clean_report(kind,doc):
         out["results"]={}
         fields=("total_return","annualized_return","max_drawdown","closed_trades","win_rate","profit_factor",
                 "sharpe_zero_rf","completed_sessions","fees_paid","traded_notional","open_positions","stale_mark_count",
-                "blocked_buys","blocked_sell_attempts","dividend_receivable","corporate_actions","net_dividends_recognized","net_dividends_paid")
+                "blocked_buys","blocked_sell_attempts","dividend_receivable","corporate_actions","net_dividends_recognized","net_dividends_paid","benchmark_return","excess_return_difference","benchmark_max_drawdown")
         for name in ("ma_trend_research_v0","oversold_reversion_v0"):
             x=doc.get("results",{}).get(name)
             if isinstance(x,dict):out["results"][name]=numeric(x.get("metrics",{}),fields)
@@ -447,7 +447,7 @@ def run(cfg,gh,state,now,executor=execute):
     lock=state/"poll.lock"
     with lock.open("a") as handle:
         fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        active=False
+        active=set()
         # Recover report delivery separately from execution. A crash after
         # starting a task is uncertain, never automatically rerun the task.
         for p in sorted(state.glob("issue-*.json")):
@@ -458,7 +458,7 @@ def run(cfg,gh,state,now,executor=execute):
                 publish_queue(old)
                 result=queue_result(old)
                 if result is None or result["status"]=="running":
-                    active=True;continue
+                    active.add(old['lane']);continue
                 old["result"]=result;old["delivery"]="pending";save(p,old)
             if old["delivery"]=="running":
                 old["result"]={"status":"interrupted_unknown_do_not_retry"};old["delivery"]="pending";save(p,old)
@@ -469,7 +469,9 @@ def run(cfg,gh,state,now,executor=execute):
             if req is None:continue
             n,iid,doc,h=req;p=state/f"issue-{iid}.json"
             if p.exists():continue
-            if active and doc["task"]=="run_profile":continue
+            if active and doc["task"]=="run_profile":
+                lane=cfg.get("async_profiles",{}).get(doc["profile"])
+                if lane is None or lane in active:continue
             # Fetch current issue and require exact request match before execution.
             latest=gh.call(f"/issues/{n}")
             if parse_request(latest,set(cfg["actor_ids"]),now)!=req:continue

@@ -145,7 +145,7 @@ def research(stage,d):
         doc={"status":status,"stage":phase,"elapsed_seconds":round(time.monotonic()-started,3)}
         if code is not None:doc["exit_code"]=code
         publish("research","progress",doc)
-    def call(phase,module,args):
+    def call(phase,module,args,allow_blocked=False):
         state(phase,"running")
         with (WORK/(phase+"-latest.log")).open("wb") as f:
             with subprocess.Popen([d["python"],"-P","-m","value_screener."+module,*args],
@@ -155,7 +155,7 @@ def research(stage,d):
                     piece=chunk[:max(0,1048576-written)]
                     if piece:f.write(piece);written+=len(piece)
                 code=p.wait()
-        if code:
+        if code and not (allow_blocked and code==2):
             state(phase,"failed",code);raise ValueError("H1 module failed")
     with (WORK/"pipeline.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -186,15 +186,27 @@ def research(stage,d):
             # Always rerun preflight on exact current sources; private new receipt.
             pre=WORK/("preflight-"+str(time.time_ns())+".json")
             call(phase,"bt05_preflight",common+period+warm+action+
-                 ["--dividend",str(RAW),"--benchmark",str(REF/"benchmark-000300.SH.json"),"--output",str(pre)])
-            pre_doc=bt04.json_file(pre)
+                 ["--dividend",str(RAW),"--benchmark",str(REF/"benchmark-000300.SH.json"),"--output",str(pre)],allow_blocked=True)
+            pre_doc=bridge.clean_report("preflight",bt04.json_file(pre))
             publish("research","preflight",{"status":"BT05_PREFLIGHT_RESEARCH_ONLY",
-                **{k:v for k,v in pre_doc.items() if k in ("research_preflight_pass","checks","blockers","resource_observation")}})
+                "research_preflight_pass":pre_doc["research_preflight_pass"],
+                "checks":pre_doc["checks"],"blockers":pre_doc["blockers"],
+                "resource_observation":pre_doc["resources"]})
             if pre_doc["research_preflight_pass"] is not True:raise ValueError("Preflight blocked")
             phase="portfolio"
             call(phase,"bt05_research",common+period+action+["--signals",str(WORK/"signals"),
                  "--output",str(WORK/"portfolio"),"--config",str(WORK/"config.json")])
             out=bt04.json_file(WORK/"portfolio"/"summary.json")
+            # Verify checkpoint chain and compare the existing price index.
+            from value_screener import bt05_walk_forward as wf
+            sessions=bt04.read_calendar(REF/"calendar.json",START,END)
+            levels,ref=wf.benchmark(REF/"benchmark-000300.SH.json",sessions)
+            comparisons={}
+            for name,result in out["results"].items():
+                comp=wf.comparison(WORK/"portfolio",out,name,levels,sessions,EXECUTION["initial_cash"])
+                comparisons[name]=comp
+                result["metrics"].update({k:comp[k] for k in ("benchmark_return","excess_return_difference","benchmark_max_drawdown")})
+            immutable(WORK/"benchmark-comparison.json",{"benchmark":ref,"results":comparisons,"formal_backtest_ready":False})
             # Retain full result privately; publish a bounded numeric summary.
             safe=bridge.clean_report("portfolio",out)
             publish("research","portfolio",{"status":"BT05_ENGINEERING_ONLY_NOT_CERTIFIED",
