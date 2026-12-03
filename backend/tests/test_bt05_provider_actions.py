@@ -1,0 +1,54 @@
+import json
+import unittest
+from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from value_screener.bt05_actions import Actions, provider_document, PROVIDER_STATUS
+from value_screener.bt05_dividend_capture import identity
+from value_screener.technical_research import sha256
+
+
+class ProviderActionsTests(unittest.TestCase):
+    def fixture(self):
+        row={"code":"601686.SH","kind":"cash_only","record":"2025-01-22",
+             "ex":"2025-01-23","pay":"2025-01-23","share_multiplier":1.,
+             "cash_per_old_share_gross":.15,"cash_per_old_share_net":.12,
+             "factor_before":1.,"factor_after":1.03,"factor_ratio_expected":1.03,
+             "factor_ratio_observed":1.03,"source_ref":"fixture only"}
+        row["id"]=identity(row)
+        block={"code":"003035.SZ","kind":"blocked","ex":"2025-01-23","source_ref":"fixture"}
+        block["id"]=identity(block)
+        return {"status":PROVIDER_STATUS,"formal_backtest_ready":False,
+                "from":"2025-01-23","through":"2025-01-24",
+                "withholding_assumption":.2,"events":[row,block],
+                "counts":{"candidate":1,"blocked":1}}
+
+    def test_explicit_hash_only_and_block_preserved(self):
+        with TemporaryDirectory() as d:
+            p=Path(d)/"candidate.json"
+            p.write_text(json.dumps(self.fixture()))
+            sessions=[date(2025,1,i) for i in (22,23,24)]
+            with self.assertRaises(ValueError):
+                Actions.load(p,sessions,sessions[1],sessions[2])
+            with self.assertRaises(ValueError):
+                Actions.load(p,sessions,sessions[1],sessions[2],"0"*64)
+            a,h=Actions.load(p,sessions,sessions[1],sessions[2],sha256(p))
+            self.assertEqual(h,sha256(p))
+            self.assertEqual(a.by_ex[sessions[1]]["601686.SH"].cash_per_old_share_net,.12)
+            self.assertIn("003035.SZ",a.blocked[sessions[1]])
+
+    def test_invalid_event_and_unsupported_kind_rejected(self):
+        with TemporaryDirectory() as d:
+            p=Path(d)/"candidate.json"
+            for field,value in (("cash_per_old_share_net",.15),("factor_ratio_observed",1.2),
+                                ("kind","cash_bonus_same_day"),("share_multiplier",2.)):
+                doc=self.fixture()
+                row=doc["events"][0]
+                row[field]=value
+                row["id"]=identity({k:v for k,v in row.items() if k!="id"})
+                p.write_text(json.dumps(doc))
+                with self.assertRaises(ValueError):
+                    provider_document(p,sha256(p))
+
+if __name__=="__main__":
+    unittest.main()

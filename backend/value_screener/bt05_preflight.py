@@ -4,7 +4,7 @@ import argparse,json,resource,time,shutil
 from datetime import date
 from pathlib import Path
 from . import bt04_research as bt04,bt05_dividend_capture as dividends,bt05_walk_forward as wf
-from .bt05_actions import Actions
+from .bt05_actions import Actions, provider_document, PROVIDER_POLICY
 from .technical_research import sha256,write_new
 
 def run(a):
@@ -66,14 +66,25 @@ def run(a):
             return {"verified_sessions":x["verified_sessions"],"raw_rows":x["rows"],"empty_responses":x["empty_responses"]}
         check("dividend_capture",dividend)
         def actions():
-            if a.actions is None:raise ValueError("Reviewed action ledger required")
-            events,h=Actions.load(a.actions,sessions,a.start,a.end)
+            if a.actions is None:raise ValueError("Action evidence required")
+            opt=getattr(a,"provider_candidate_sha256",None)
+            events,h=Actions.load(a.actions,sessions,a.start,a.end,opt)
             doc=bt04.json_file(a.actions)
-            if not doc.get("candidate_sha256") or not doc.get("review_sha256"):
+            policy="operator_reviewed_research"
+            if opt is not None:
+                doc=provider_document(a.actions,opt)
+                if (doc["calendar_sha256"]!=report["inputs"]["calendar"]
+                        or doc["market_inputs"]!=report["inputs"].get("market_security")
+                        or doc["dividend_inputs"]!=report["inputs"].get("dividend")
+                        or doc["warmup"]!=a.warmup.isoformat()
+                        or doc["from"]!=a.start.isoformat() or doc["through"]!=a.end.isoformat()):
+                    raise ValueError("Provider candidate/source scope mismatch")
+                policy=PROVIDER_POLICY
+            elif not doc.get("candidate_sha256") or not doc.get("review_sha256"):
                 raise ValueError("Candidate-bound review provenance required")
             report["inputs"]["actions"]=h
             blocked=sum(len(v) for v in events.blocked.values())
-            return {"supported":sum(len(v) for v in events.by_ex.values()),"blocked":blocked}
+            return {"supported":sum(len(v) for v in events.by_ex.values()),"blocked":blocked,"action_policy":policy}
         check("actions",actions)
         def benchmark():
             _,ref=wf.benchmark(a.benchmark,selected)
@@ -94,6 +105,7 @@ def main():
     for k in ("market","security","dividend","scratch","calendar","benchmark","output"):
         p.add_argument("--"+k,type=Path,required=True)
     p.add_argument("--actions",type=Path)
+    p.add_argument("--provider-candidate-sha256",help="Explicit unreviewed provider cash-only research mode")
     for k in ("warmup","start","end"):p.add_argument("--"+k,type=date.fromisoformat,required=True)
     a=p.parse_args()
     if any(a.output.resolve().is_relative_to(getattr(a,k).resolve()) for k in ("market","security","dividend","scratch")):

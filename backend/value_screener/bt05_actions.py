@@ -36,6 +36,56 @@ class Action:
                 or (self.cash_per_old_share_net==0 and self.share_multiplier==1)):
             raise ValueError("Unsupported or invalid corporate action")
 
+PROVIDER_STATUS="DIVIDEND_CANDIDATES_NOT_REVIEWED"
+PROVIDER_POLICY="provider_candidates_explicit_assumption_not_reviewed"
+
+
+def provider_document(path,expected_hash):
+    """Explicit opt-in to unchanged candidate bytes, not operator review."""
+    from .bt05_dividend_capture import identity
+    from math import isclose
+    path=Path(path)
+    if (not isinstance(expected_hash,str) or len(expected_hash)!=64
+            or sha256(path)!=expected_hash or path.is_symlink()):
+        raise ValueError("Exact provider candidate SHA256 required")
+    doc=json.loads(path.read_text(encoding="utf-8"))
+    if doc.get("status")!=PROVIDER_STATUS or doc.get("formal_backtest_ready") is not False:
+        raise ValueError("Unreviewed provider candidate required")
+    tax=doc["withholding_assumption"]
+    if type(tax) not in (float,int) or not isfinite(tax) or not 0<=tax<=1:
+        raise ValueError("Invalid withholding assumption")
+    seen=set();keys=set();supported=blocked=0
+    for row in doc["events"]:
+        key=(row["code"],row["ex"])
+        eid=row["id"]
+        if (identity({k:v for k,v in row.items() if k!="id"})!=eid or eid in seen or key in keys
+                or not MAINBOARD.fullmatch(row["code"])
+                or not date.fromisoformat(doc["from"])<=date.fromisoformat(row["ex"])<=date.fromisoformat(doc["through"])):
+            raise ValueError("Invalid provider event identity/grain")
+        seen.add(eid);keys.add(key)
+        if row["kind"]=="blocked":
+            blocked+=1
+        elif row["kind"]=="cash_only":
+            gross=row["cash_per_old_share_gross"]
+            net=row["cash_per_old_share_net"]
+            expected=row["factor_ratio_expected"]
+            observed=row["factor_ratio_observed"]
+            if (any(type(x) not in (int,float) or not isfinite(x) or x<=0 for x in (gross,expected,observed,row["factor_before"],row["factor_after"]))
+                    or row["share_multiplier"]!=1
+                    or not isclose(net,gross*(1-tax),abs_tol=1e-12)
+                    or not isclose(observed,row["factor_after"]/row["factor_before"],rel_tol=1e-12)
+                    or isclose(observed,1.,rel_tol=1e-9)
+                    or not isclose(observed,expected,rel_tol=.005,abs_tol=1e-6)):
+                raise ValueError("Invalid provider cash-only candidate")
+            supported+=1
+        else:
+            raise ValueError("Unreviewed mode supports cash-only or blocked events")
+    if (doc["counts"]["candidate"]!=supported or doc["counts"]["blocked"]!=blocked
+            or sha256(path)!=expected_hash):
+        raise ValueError("Provider candidate counts or bytes changed")
+    return doc
+
+
 class Actions:
     def __init__(self,events=(),blocked=()):
         self.by_ex={};self.blocked={}
@@ -50,12 +100,17 @@ class Actions:
             self.blocked[day].add(code)
 
     @classmethod
-    def load(cls,path,sessions,start,end):
-        if path is None:return cls(),None
+    def load(cls,path,sessions,start,end,provider_candidate_sha256=None):
+        if path is None:
+            if provider_candidate_sha256 is not None:
+                raise ValueError("Provider candidate path required")
+            return cls(),None
         path=Path(path);h=sha256(path)
         if path.is_symlink():raise ValueError("Symlink action evidence")
-        doc=json.loads(path.read_text(encoding="utf-8"))
-        if doc.get("status")!="OPERATOR_REVIEWED_RESEARCH_NOT_CERTIFIED" or not date.fromisoformat(doc["from"])<=start<=end<=date.fromisoformat(doc["through"]):
+        doc=(provider_document(path,provider_candidate_sha256)
+             if provider_candidate_sha256 is not None else json.loads(path.read_text(encoding="utf-8")))
+        expected_status=PROVIDER_STATUS if provider_candidate_sha256 is not None else "OPERATOR_REVIEWED_RESEARCH_NOT_CERTIFIED"
+        if doc.get("status")!=expected_status or not date.fromisoformat(doc["from"])<=start<=end<=date.fromisoformat(doc["through"]):
             raise ValueError("Corporate action evidence does not cover run")
         prev={d:p for p,d in zip(sessions,sessions[1:])}
         events=[];blocked=[]

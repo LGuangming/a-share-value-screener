@@ -168,7 +168,18 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
     sessions=bt04.read_calendar(args.calendar,warmup,source_end)
     fees,fee_hash=load_fees(args.fees,cfg,args.start,args.end)
     action_path=getattr(args,'actions',None)
-    actions,action_hash=Actions.load(action_path,sessions,args.start,args.end)
+    opt=getattr(args,"provider_candidate_sha256",None)
+    actions,action_hash=Actions.load(action_path,sessions,args.start,args.end,opt)
+    action_policy=("explicit_net_cash_and_integer_shares_only" if action_path else "factor_gate_only")
+    if opt is not None:
+        candidate=bt05_actions.provider_document(action_path,opt)
+        if (candidate["calendar_sha256"]!=source["calendar_sha256"]
+                or candidate["market_inputs"]!=source["inputs"]
+                or candidate["warmup"]!=source["warmup"]
+                or candidate["from"]!=args.start.isoformat()
+                or candidate["through"]!=args.end.isoformat()):
+            raise ValueError("Provider candidate/BT04 scope mismatch")
+        action_policy=bt05_actions.PROVIDER_POLICY
     import duckdb
     staging=TemporaryDirectory(dir=scratch,prefix="bt05-")
     try:
@@ -185,13 +196,15 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
             "bt04_run_id":source["run_id"],"signals":hashes,"inputs":inputs,
             "start":args.start.isoformat(),"end":args.end.isoformat(),"config":asdict(cfg),"strategies":list(selected),
             "fee_periods":fees.record(),"fee_input_sha256":fee_hash,
-            "action_input_sha256":action_hash,"action_policy":"explicit_net_cash_and_integer_shares_only" if action_path else "factor_gate_only",
+            "action_input_sha256":action_hash,"action_policy":action_policy,
             "code_sha256":{Path(p).name:sha256(Path(p)) for p in
                 (__file__,bt05_portfolio.__file__,bt05_actions.__file__,bt04.__file__,backtest_engine.__file__,technical_strategies.__file__,technical_research.__file__)},
             "limitations":["provisional_historical_universe_and_tradeability","operator_fee_assumptions_not_certified",
               "unsupported_or_unreconciled_corporate_action_blocks_execution","net_dividend_assumptions_not_certified",
               "no_rights_fractional_delayed_shares_or_delisting_accounting",
               "no_independent_calendar_certification"]}
+        if opt is not None:
+            contract["limitations"].append("provider_dividends_not_independently_reviewed")
         rid=identity(contract);manifest=out/"run.json";record={"run_id":rid,**contract}
         if manifest.exists():
             if bt04.json_file(manifest)!=record:raise ValueError("BT05 run identity changed; use new directory")
@@ -253,6 +266,10 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
             "sessions":completed,"rows_seen_including_warmup":rows_seen,"checkpoints":checkpoint_refs,
             "results":{k:{"metrics":p.metrics(),"final_positions":p.checkpoint()["holdings"],
                           "final_cash":p.cash,"final_dividend_receivables":p.checkpoint()["receivables"]} for k,p in portfolios.items()}}
+        if opt is not None:
+            summary["action_policy"]=action_policy
+            summary["provider_candidate_sha256"]=opt
+            summary["withholding_assumption"]=candidate["withholding_assumption"]
         dest=out/"summary.json"
         if dest.exists():
             if bt04.json_file(dest)!=summary:raise ValueError("BT05 summary differs")
@@ -270,6 +287,7 @@ def main():
     p.add_argument("--config",type=Path)
     p.add_argument("--fees",type=Path)
     p.add_argument("--actions",type=Path)
+    p.add_argument("--provider-candidate-sha256",help="Explicit unreviewed provider cash-only research mode")
     p.add_argument("--strategies",nargs="+",choices=STRATEGIES)
     run(p.parse_args())
 
