@@ -37,6 +37,32 @@ class ProviderActionsTests(unittest.TestCase):
             self.assertEqual(a.by_ex[sessions[1]]["601686.SH"].cash_per_old_share_net,.12)
             self.assertIn("003035.SZ",a.blocked[sessions[1]])
 
+    def test_same_day_bonus_only_when_reconciled(self):
+        with TemporaryDirectory() as d:
+            p=Path(d)/"candidate.json"
+            doc=self.fixture()
+            row=doc["events"][0]
+            row.update(kind="cash_bonus_same_day",share_multiplier=1.2,
+                       shares_tradable_on=row["ex"],factor_after=1.23,
+                       factor_ratio_expected=1.23,factor_ratio_observed=1.23)
+            def save():
+                row["id"]=identity({k:v for k,v in row.items() if k!="id"})
+                p.write_text(json.dumps(doc))
+            save()
+            sessions=[date(2025,1,i) for i in (22,23,24)]
+            a,_=Actions.load(p,sessions,sessions[1],sessions[2],sha256(p))
+            self.assertEqual(a.by_ex[sessions[1]]["601686.SH"].share_multiplier,1.2)
+            self.assertIn("003035.SZ",a.blocked[sessions[1]])
+            for field,value in (("shares_tradable_on","2025-01-24"),
+                                ("share_multiplier",1.),("share_multiplier",2.),
+                                ("record","2025-01-23"),("pay","2025-01-22"),
+                                ("cash_per_old_share_net",.15),("kind","rights")):
+                old=row[field]
+                row[field]=value;save()
+                with self.assertRaises(ValueError):
+                    provider_document(p,sha256(p))
+                row[field]=old
+
     def test_invalid_event_and_unsupported_kind_rejected(self):
         with TemporaryDirectory() as d:
             p=Path(d)/"candidate.json"

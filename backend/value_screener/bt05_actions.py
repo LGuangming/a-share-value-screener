@@ -65,21 +65,37 @@ def provider_document(path,expected_hash):
         seen.add(eid);keys.add(key)
         if row["kind"]=="blocked":
             blocked+=1
-        elif row["kind"]=="cash_only":
+        elif row["kind"] in ("cash_only","cash_bonus_same_day"):
             gross=row["cash_per_old_share_gross"]
             net=row["cash_per_old_share_net"]
+            multiplier=row["share_multiplier"]
             expected=row["factor_ratio_expected"]
             observed=row["factor_ratio_observed"]
-            if (any(type(x) not in (int,float) or not isfinite(x) or x<=0 for x in (gross,expected,observed,row["factor_before"],row["factor_after"]))
-                    or row["share_multiplier"]!=1
+            if (any(type(x) not in (int,float) or not isfinite(x) or x<=0
+                    for x in (expected,observed,row["factor_before"],row["factor_after"]))
+                    or any(type(x) not in (int,float) or not isfinite(x) or x<0
+                           for x in (gross,net))
+                    or type(multiplier) not in (int,float) or not isfinite(multiplier)
                     or not isclose(net,gross*(1-tax),abs_tol=1e-12)
                     or not isclose(observed,row["factor_after"]/row["factor_before"],rel_tol=1e-12)
                     or isclose(observed,1.,rel_tol=1e-9)
                     or not isclose(observed,expected,rel_tol=.005,abs_tol=1e-6)):
-                raise ValueError("Invalid provider cash-only candidate")
+                raise ValueError("Invalid provider cash/share candidate")
+            if row["kind"]=="cash_only":
+                if multiplier!=1 or gross<=0 or row.get("shares_tradable_on") is not None:
+                    raise ValueError("Invalid provider cash-only candidate")
+            elif (multiplier<=1 or row.get("shares_tradable_on")!=row["ex"]
+                  or expected<multiplier or (gross==0 and not isclose(expected,multiplier,rel_tol=1e-9))):
+                raise ValueError("Invalid or delayed provider bonus shares")
+            # Reuse the portfolio action contract. Calendar adjacency is
+            # independently checked by Actions.load. Fractional entitlements
+            # remain a hard stop at execution, never rounded silently.
+            Action(row["code"],date.fromisoformat(row["record"]),date.fromisoformat(row["ex"]),
+                   date.fromisoformat(row["pay"]),net,multiplier,row["factor_before"],
+                   row["factor_after"],row["source_ref"])
             supported+=1
         else:
-            raise ValueError("Unreviewed mode supports cash-only or blocked events")
+            raise ValueError("Unsupported provider action kind")
     if (doc["counts"]["candidate"]!=supported or doc["counts"]["blocked"]!=blocked
             or sha256(path)!=expected_hash):
         raise ValueError("Provider candidate counts or bytes changed")
