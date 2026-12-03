@@ -1,0 +1,16 @@
+name: Bridge V2 CI
+on:
+  push:
+    branches: [ops/bridge-v2-design]
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s ops/vps-control -p test_release_policy.py -v
+      - run: python3 -m py_compile ops/vps-control/release_git.py
