@@ -64,9 +64,23 @@ class DividendTests(unittest.TestCase):
         bonus=dividend(stk_div=1.,stk_bo_rate=1.,div_listdate="20250610")
         self.assertEqual(rec.candidate(CODE,DAY,prior,(DAY,20/9.5,4.75),[bonus],.2,"fixture")["kind"],"cash_bonus_same_day")
         for rows,now in (([],current),([dividend(),dividend(cash_div_tax=.7)],current),
-                         ([dividend()],(DAY,2.,9.5)),([dict(bonus,div_listdate="20250611")],(DAY,20/9.5,4.75))):
+                         ([dividend()],(DAY,2.,9.5)),([dict(bonus,div_listdate=None)],(DAY,20/9.5,4.75))):
             self.assertEqual(rec.candidate(CODE,DAY,prior,now,rows,.2,"fixture")["kind"],"blocked")
         self.assertEqual(rec.candidate(CODE,DAY,None,current,[dividend()],.2,"fixture")["kind"],"blocked")
+
+    def test_null_component_and_delayed_listing(self):
+        prior=(PREV,1.,10.)
+        row=dividend(stk_div=.3,stk_bo_rate=None,stk_co_rate=.3,div_listdate="20250611")
+        current=(DAY,13/9.5,9.5/1.3)
+        event=rec.candidate(CODE,DAY,prior,current,[row],.2,"fixture")
+        self.assertEqual(event["kind"],"cash_bonus_delayed")
+        self.assertIn("bonus_component_null_other_equals_total",event["field_assumptions"])
+        self.assertEqual(event["shares_tradable_on"],"2025-06-11")
+        for r in (dict(row,stk_co_rate=.2),dict(row,stk_co_rate=None),dict(row,cash_div_tax=None)):
+            self.assertEqual(rec.candidate(CODE,DAY,prior,current,[r],.2,"fixture")["kind"],"blocked")
+        no_cash=dict(row,cash_div=None,cash_div_tax=None,pay_date=None)
+        self.assertEqual(rec.candidate(CODE,DAY,prior,(DAY,1.3,10/1.3),[no_cash],.2,"fixture")["kind"],"cash_bonus_delayed")
+        self.assertEqual(rec.candidate(CODE,DAY,prior,(DAY,1.303,10/1.3),[no_cash],.2,"fixture")["kind"],"blocked")
 
     def test_ann_date_only_equivalence_preserves_lineage_and_factor_gate(self):
         prior=(PREV,1.,10.)

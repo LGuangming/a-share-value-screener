@@ -113,6 +113,31 @@ class BT05PortfolioTests(unittest.TestCase):
         self.assertEqual(result["dividend_receivable"],0)
         self.assertEqual(p.metrics()["net_dividends_paid"],500)
 
+    def test_delayed_shares_valued_but_full_exit_deferred(self):
+        cfg=BacktestConfig(initial_cash=10000,max_positions=1,holding_sessions=1,
+            commission_rate=0,min_commission=0,sell_tax_rate=0,slippage_rate=0)
+        fees=FeeSchedule.fixed(cfg)
+        act=Action(CODE,START+timedelta(days=1),START+timedelta(days=2),START+timedelta(days=2),
+                   .5,2.,1.,2.,"synthetic fixture",START+timedelta(days=3))
+        actions=Actions([act])
+        p=Portfolio(cfg,fees,actions)
+        for i in (0,1):
+            b=bars(i);p.step(b.day,{CODE:b},{CODE},{CODE:1.},[CODE] if i==0 else [])
+        b=bars(2,4.75)
+        r=p.step(b.day,{CODE:b},{CODE},{CODE:2.},[])
+        self.assertFalse(r["fills"])
+        self.assertEqual(p.holdings[CODE].size,2000)
+        self.assertEqual(r["equity"]["equity"],10000)
+        self.assertEqual(p.cash,500)
+        self.assertEqual(p.metrics()["delayed_share_exit_attempts"],1)
+        p=Portfolio.restore(cfg,fees,json.loads(json.dumps(p.checkpoint())),actions)
+        b=bars(3,4.75)
+        r=p.step(b.day,{CODE:b},{CODE},{CODE:2.},[])
+        self.assertEqual(r["fills"][0]["shares"],2000)
+        self.assertEqual(r["trades"][0]["net_pnl"],0)
+        self.assertEqual(p.cash,10000)
+        self.assertFalse(p.share_locks)
+
     def test_ex_date_buyer_not_entitled_and_unsupported_holding_blocks(self):
         cfg=BacktestConfig()
         fees=FeeSchedule.fixed(cfg)

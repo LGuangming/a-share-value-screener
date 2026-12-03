@@ -64,16 +64,27 @@ def candidate(code,day,prior,current,rows,withholding,source):
         imp=capture.parse_day(row["imp_ann_date"])
         pay=capture.parse_day(row["pay_date"])
         share_day=capture.parse_day(row["div_listdate"])
-        gross=number(row["cash_div_tax"]);shares=number(row["stk_div"])
+        shares=number(row["stk_div"])
+        assumptions=[]
+        if row["cash_div_tax"] is None and row["cash_div"] is None and shares>0 and pay is None:
+            gross=0.
+            assumptions.append("no_cash_assumed_only_both_null_no_pay_positive_shares")
+        else:
+            gross=number(row["cash_div_tax"])
         if shares>0:
-            if not isclose(shares,number(row["stk_bo_rate"])+number(row["stk_co_rate"]),abs_tol=1e-8):
+            bo,co=row["stk_bo_rate"],row["stk_co_rate"]
+            if bo is None and co is not None and isclose(shares,number(co),rel_tol=0,abs_tol=1e-8):
+                bo=0.;assumptions.append("bonus_component_null_other_equals_total")
+            if co is None and bo is not None and isclose(shares,number(bo),rel_tol=0,abs_tol=1e-8):
+                co=0.;assumptions.append("conversion_component_null_other_equals_total")
+            if not isclose(shares,number(bo)+number(co),rel_tol=0,abs_tol=1e-8):
                 return blocked("share_components_disagree")
         elif any(row[k] is not None and number(row[k])!=0 for k in ("stk_bo_rate","stk_co_rate")):
             return blocked("share_components_disagree")
         if record!=before_day or imp is None or imp>record or (gross==0 and shares==0):
             return blocked("record_or_announcement_or_zero_event")
         if gross>0 and (pay is None or pay<day):return blocked("missing_or_invalid_payment_date")
-        if shares>0 and share_day!=day:return blocked("delayed_or_unknown_share_listing")
+        if shares>0 and (share_day is None or share_day<day):return blocked("unknown_or_invalid_share_listing")
         if gross>=prev_close:return blocked("invalid_ex_price")
         # Gross theoretical ex-price, not actual market open. This is a
         # reconciliation heuristic, not proof of complete corporate actions.
@@ -81,13 +92,18 @@ def candidate(code,day,prior,current,rows,withholding,source):
         observed=after_factor/before_factor
         if isclose(observed,1.,rel_tol=1e-9) or not isclose(observed,expected,rel_tol=.005,abs_tol=1e-6):
             return blocked("factor_ratio_not_reconciled")
-        result={"code":code,"ex":day.isoformat(),"kind":"cash_bonus_same_day" if shares else "cash_only",
+        if "no_cash_assumed_only_both_null_no_pay_positive_shares" in assumptions and not isclose(observed,expected,rel_tol=.0005,abs_tol=1e-6):
+            return blocked("no_cash_assumption_factor_not_reconciled")
+        kind=("cash_bonus_same_day" if share_day==day else "cash_bonus_delayed") if shares else "cash_only"
+        result={"code":code,"ex":day.isoformat(),"kind":kind,
             "record":record.isoformat(),"pay":(pay or day).isoformat(),
             "shares_tradable_on":share_day.isoformat() if shares else None,
             "cash_per_old_share_gross":gross,"cash_per_old_share_net":gross*(1-withholding),
             "share_multiplier":1+shares,"factor_before":before_factor,"factor_after":after_factor,
             "factor_ratio_expected":expected,"factor_ratio_observed":observed,
             "source_ref":source,"raw_row_sha256":capture.identity(row)}
+        if assumptions:
+            result["field_assumptions"]=assumptions
         if len(hashes)>1:
             result["raw_row_sha256s"]=hashes
             result["implementation_equivalence"]="ann_date_only"
@@ -101,6 +117,7 @@ def build(market,security,raw,scratch,calendar,warmup,start,end,withholding):
     calhash=sha256(calendar)
     sessions=bt04.read_calendar(calendar,warmup,end)
     wanted=[d for d in sessions if start<=d<=end]
+    calendar_days=set(sessions)
     if not wanted or sessions[0]>=wanted[0]:raise ValueError("Need preceding exchange session")
     archived=capture.audit(raw,wanted)
     if archived["missing_sessions"]:raise ValueError("Dividend capture incomplete; missing sessions")
@@ -148,6 +165,9 @@ def build(market,security,raw,scratch,calendar,warmup,start,end,withholding):
                         source=f"{capture.SOURCE} {day.isoformat()} sha256={ref['data']}; BT03 market sha256={market_refs[i]['market']}"
                         item=candidate(code,day,old if old and old[0]==prior_session else None,today.get(code),
                                        by_code.get(code,[]),withholding,source)
+                        if item["kind"]=="cash_bonus_delayed" and date.fromisoformat(item["shares_tradable_on"]) not in calendar_days:
+                            item={"code":code,"ex":day.isoformat(),"kind":"blocked",
+                                  "reason":"share_listing_outside_verified_sessions","source_ref":source}
                         item["id"]=capture.identity(item)
                         events.append(item);counts["blocked" if item["kind"]=="blocked" else "candidate"]+=1
                 previous.update(today);prior_session=day
@@ -160,7 +180,8 @@ def build(market,security,raw,scratch,calendar,warmup,start,end,withholding):
             "market_inputs":market_refs,"dividend_inputs":archived["inputs"],"counts":counts,"events":events,
             "limitations":["provider_capture_not_independently_certified","fixed_withholding_not_holding_period_tax",
                 "factor_reconciliation_heuristic","unsupported_actions_blocked","not_all_actions_change_factor",
-                "no_rights_delisting_fractional_or_delayed_shares"]}
+                "no_rights_delisting_or_fractional_shares","conditional_null_field_assumptions",
+                "delayed_shares_whole_position_exit_deferred"]}
     finally:db.close()
 
 def review(candidate_path,review_path,calendar):
@@ -180,7 +201,7 @@ def review(candidate_path,review_path,calendar):
             raise ValueError("Invalid candidate identity or grain")
         seen.add(eid);keys.add((row["code"],row["ex"]))
         if eid in accepted:
-            if row["kind"] not in ("cash_only","cash_bonus_same_day"):
+            if row["kind"] not in ("cash_only","cash_bonus_same_day","cash_bonus_delayed"):
                 raise ValueError("Blocked event cannot be approved")
             events.append({k:v for k,v in body.items() if k not in ("factor_ratio_expected","factor_ratio_observed")})
         else:

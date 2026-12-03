@@ -63,6 +63,22 @@ class ProviderActionsTests(unittest.TestCase):
                     provider_document(p,sha256(p))
                 row[field]=old
 
+    def test_delayed_bonus_requires_known_session(self):
+        with TemporaryDirectory() as d:
+            p=Path(d)/"candidate.json"
+            doc=self.fixture()
+            row=doc["events"][0]
+            row.update(kind="cash_bonus_delayed",share_multiplier=1.2,
+                       shares_tradable_on="2025-01-24",factor_after=1.23,
+                       factor_ratio_expected=1.23,factor_ratio_observed=1.23)
+            row["id"]=identity({k:v for k,v in row.items() if k!="id"})
+            p.write_text(json.dumps(doc))
+            sessions=[date(2025,1,i) for i in (22,23,24)]
+            a,_=Actions.load(p,sessions,sessions[1],sessions[2],sha256(p))
+            self.assertEqual(a.by_ex[sessions[1]]["601686.SH"].shares_tradable_on,sessions[2])
+            with self.assertRaises(ValueError):
+                Actions.load(p,sessions[:2],sessions[1],sessions[1],sha256(p))
+
     def test_invalid_event_and_unsupported_kind_rejected(self):
         with TemporaryDirectory() as d:
             p=Path(d)/"candidate.json"

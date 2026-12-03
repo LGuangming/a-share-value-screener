@@ -61,7 +61,7 @@ def build(candidate, raw, calendar):
         key = (event["code"],event["ex"])
         if (capture.identity(body)!=eid or eid in seen or key in keys
             or key[1] not in by_day
-            or event["kind"] not in ("cash_only","cash_bonus_same_day","blocked")):
+            or event["kind"] not in ("cash_only","cash_bonus_same_day","cash_bonus_delayed","blocked")):
             raise ValueError("Invalid candidate identity, date, kind or grain")
         seen.add(eid)
         keys.add(key)

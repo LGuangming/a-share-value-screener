@@ -25,10 +25,13 @@ class Action:
     factor_before: float
     factor_after: float
     source_ref: str
+    shares_tradable_on: date|None=None
 
     def __post_init__(self):
         if not MAINBOARD.fullmatch(self.code) or not self.record<self.ex<=self.pay:
             raise ValueError("Invalid action identity/dates")
+        if self.shares_tradable_on is not None and (self.share_multiplier<=1 or self.shares_tradable_on<self.ex):
+            raise ValueError("Invalid share availability")
         if (not isinstance(self.source_ref,str) or not self.source_ref.strip()
                 or any(not isfinite(x) for x in (self.cash_per_old_share_net,self.share_multiplier,self.factor_before,self.factor_after))
                 or self.cash_per_old_share_net<0 or self.share_multiplier<1
@@ -65,7 +68,7 @@ def provider_document(path,expected_hash):
         seen.add(eid);keys.add(key)
         if row["kind"]=="blocked":
             blocked+=1
-        elif row["kind"] in ("cash_only","cash_bonus_same_day"):
+        elif row["kind"] in ("cash_only","cash_bonus_same_day","cash_bonus_delayed"):
             gross=row["cash_per_old_share_gross"]
             net=row["cash_per_old_share_net"]
             multiplier=row["share_multiplier"]
@@ -84,15 +87,20 @@ def provider_document(path,expected_hash):
             if row["kind"]=="cash_only":
                 if multiplier!=1 or gross<=0 or row.get("shares_tradable_on") is not None:
                     raise ValueError("Invalid provider cash-only candidate")
-            elif (multiplier<=1 or row.get("shares_tradable_on")!=row["ex"]
-                  or expected<multiplier or (gross==0 and not isclose(expected,multiplier,rel_tol=1e-9))):
-                raise ValueError("Invalid or delayed provider bonus shares")
+            else:
+                listing=date.fromisoformat(row["shares_tradable_on"]) if row.get("shares_tradable_on") else None
+                ex=date.fromisoformat(row["ex"])
+                if (multiplier<=1 or listing is None or listing<ex
+                        or (row["kind"]=="cash_bonus_same_day")!=(listing==ex)
+                        or expected<multiplier or (gross==0 and not isclose(expected,multiplier,rel_tol=1e-9))):
+                    raise ValueError("Invalid provider share availability or multiplier")
             # Reuse the portfolio action contract. Calendar adjacency is
             # independently checked by Actions.load. Fractional entitlements
             # remain a hard stop at execution, never rounded silently.
             Action(row["code"],date.fromisoformat(row["record"]),date.fromisoformat(row["ex"]),
                    date.fromisoformat(row["pay"]),net,multiplier,row["factor_before"],
-                   row["factor_after"],row["source_ref"])
+                   row["factor_after"],row["source_ref"],
+                   date.fromisoformat(row["shares_tradable_on"]) if row.get("shares_tradable_on") else None)
             supported+=1
         else:
             raise ValueError("Unsupported provider action kind")
@@ -129,16 +137,20 @@ class Actions:
         if doc.get("status")!=expected_status or not date.fromisoformat(doc["from"])<=start<=end<=date.fromisoformat(doc["through"]):
             raise ValueError("Corporate action evidence does not cover run")
         prev={d:p for p,d in zip(sessions,sessions[1:])}
+        session_set=set(sessions)
         events=[];blocked=[]
         for row in doc["events"]:
             ex=date.fromisoformat(row["ex"])
             if not start<=ex<=end:continue
-            if row["kind"] not in ("cash_bonus_same_day","cash_only"):
+            if row["kind"] not in ("cash_bonus_same_day","cash_bonus_delayed","cash_only"):
                 if ex not in prev or not row.get("source_ref"):raise ValueError("Invalid unsupported action evidence")
                 blocked.append((ex,row["code"]));continue
+            listing=date.fromisoformat(row["shares_tradable_on"]) if row.get("shares_tradable_on") else None
             a=Action(row["code"],date.fromisoformat(row["record"]),ex,date.fromisoformat(row["pay"]),
-                    row["cash_per_old_share_net"],row["share_multiplier"],row["factor_before"],row["factor_after"],row["source_ref"])
-            if prev.get(ex)!=a.record or (a.share_multiplier!=1 and row.get("shares_tradable_on")!=ex.isoformat()):
+                    row["cash_per_old_share_net"],row["share_multiplier"],row["factor_before"],row["factor_after"],row["source_ref"],listing)
+            if (prev.get(ex)!=a.record or (a.share_multiplier!=1 and
+                    (listing not in session_set or listing<ex or
+                     (row["kind"]=="cash_bonus_same_day")!=(listing==ex)))):
                 raise ValueError("Unsupported record-date or share availability")
             if row["kind"]=="cash_only" and a.share_multiplier!=1:
                 raise ValueError("Cash-only action includes shares")

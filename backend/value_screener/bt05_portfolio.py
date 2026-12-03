@@ -58,6 +58,9 @@ class Portfolio:
         self.receivables=[];self.dividend_credit={};self.dividends_recognized=0.;self.dividends_paid=0.;self.action_count=0
         self.cash=cfg.initial_cash;self.holdings={};self.marks={};self.factors={}
         self.pending=set();self.previous=None;self.candidates=[];self.index=-1
+        # Economic shares are recognized at ex-date. This whole-position
+        # research strategy defers a full liquidation until all shares are tradable.
+        self.share_locks={};self.delayed_exit_attempts=0
         self.peak=cfg.initial_cash;self.worst=0.;self.last_equity=cfg.initial_cash
         self.closed=0;self.wins=0;self.profit=0.;self.loss=0.;self.stale=0
         self.total_fees=0.;self.turnover=0.;self.ret_sum=0.;self.ret_sq=0.
@@ -70,14 +73,21 @@ class Portfolio:
             raise ValueError("Invalid daily bar keys")
         self.index+=1;idx=self.index;cfg=self.cfg;fees=self.fees.at(day)
         fills=[];trades=[];action_records=[]
-        if self.actions.blocked.get(day,set()) & self.holdings.keys():
-            raise ValueError("Unsupported corporate action while holding; reviewed settlement required")
+        affected=self.actions.blocked.get(day,set()) & self.holdings.keys()
+        if affected:
+            raise ValueError(f"Unsupported corporate action while holding; reviewed settlement required {day} {sorted(affected)}")
+        for code,release in list(self.share_locks.items()):
+            if day>=release:
+                del self.share_locks[code]
+                action_records.append({"type":"SHARES_AVAILABLE","code":code,"day":day.isoformat()})
         events=self.actions.by_ex.get(day,{})
         # Validate every affected holding before changing any cash or shares.
         for code,pos in self.holdings.items():
             f=factors.get(code)
             event=events.get(code)
             if event:
+                if code in self.share_locks:
+                    raise ValueError(f"Overlapping corporate action before share availability {code} {day}")
                 shares=pos.size*event.share_multiplier
                 if (self.previous!=event.record or code not in bars or f is None
                         or not isfinite(f) or not isclose(f,event.factor_after,rel_tol=1e-9)
@@ -93,15 +103,20 @@ class Portfolio:
             dividend=old*event.cash_per_old_share_net
             pos.entry_price*=old/new
             pos.size=new
+            if event.shares_tradable_on is not None and event.shares_tradable_on>day:
+                self.share_locks[code]=event.shares_tradable_on
             self.factors[code]=event.factor_after
             self.dividend_credit[code]=self.dividend_credit.get(code,0.)+dividend
             self.dividends_recognized+=dividend;self.action_count+=1
             if dividend:
                 self.receivables.append({"code":code,"pay":event.pay.isoformat(),"amount":dividend,"ex":day.isoformat()})
             action_records.append({"type":"ENTITLEMENT","code":code,"day":day.isoformat(),
-                "old_shares":old,"new_shares":new,"net_cash_receivable":dividend,"source_ref":event.source_ref})
+                "old_shares":old,"new_shares":new,"net_cash_receivable":dividend,"source_ref":event.source_ref,
+                "shares_tradable_on":(event.shares_tradable_on or day).isoformat()})
         for code,pos in list(self.holdings.items()):
             if idx-pos.entry_index<cfg.holding_sessions and code not in self.pending:continue
+            if code in self.share_locks:
+                self.blocked_sells+=1;self.delayed_exit_attempts+=1;continue
             b=bars.get(code)
             if not _tradable(b,cfg,"sell"):
                 self.blocked_sells+=1;continue
@@ -171,6 +186,8 @@ class Portfolio:
         return {"cash":self.cash,"receivables":self.receivables,"dividend_credit":self.dividend_credit,
                 "dividends_recognized":self.dividends_recognized,"dividends_paid":self.dividends_paid,"action_count":self.action_count,"holdings":{k:{**asdict(v),"entry_day":v.entry_day.isoformat()} for k,v in self.holdings.items()},
                 "marks":self.marks,"factors":self.factors,"pending":sorted(self.pending),
+                "share_locks":{k:v.isoformat() for k,v in self.share_locks.items()},
+                "delayed_exit_attempts":self.delayed_exit_attempts,
                 "previous":self.previous.isoformat() if self.previous else None,"candidates":self.candidates,
                 **{k:getattr(self,k) for k in ("index","peak","worst","last_equity","closed","wins","profit","loss","stale",
                    "total_fees","turnover","ret_sum","ret_sq","blocked_buys","blocked_sells")}}
@@ -187,6 +204,11 @@ class Portfolio:
         obj.marks=dict(state["marks"]);obj.factors=dict(state["factors"]);obj.pending=set(state["pending"])
         obj.previous=date.fromisoformat(state["previous"]) if state["previous"] else None
         obj.candidates=list(state["candidates"])
+        obj.share_locks={k:date.fromisoformat(v) for k,v in state.get("share_locks",{}).items()}
+        obj.delayed_exit_attempts=state.get("delayed_exit_attempts",0)
+        if (not set(obj.share_locks)<=set(obj.holdings)
+                or any(obj.previous is None or d<=obj.previous for d in obj.share_locks.values())):
+            raise ValueError("Invalid delayed share checkpoint")
         if set(obj.holdings)!=set(obj.marks) or set(obj.holdings)!=set(obj.factors) or not obj.pending<=set(obj.holdings) or not set(obj.dividend_credit)<=set(obj.holdings):
             raise ValueError("Invalid portfolio checkpoint")
         return obj
@@ -202,6 +224,8 @@ class Portfolio:
                 "completed_sessions":n,"fees_paid":self.total_fees,"traded_notional":self.turnover,
                 "open_positions":len(self.holdings),"stale_mark_count":self.stale,
                 "blocked_buys":self.blocked_buys,"blocked_sell_attempts":self.blocked_sells,
+                "delayed_share_exit_attempts":self.delayed_exit_attempts,
+                "positions_awaiting_share_listing":len(self.share_locks),
                 "net_dividends_recognized":self.dividends_recognized,"net_dividends_paid":self.dividends_paid,
                 "dividend_receivable":sum(x["amount"] for x in self.receivables),"corporate_actions":self.action_count,
                 "validation":"ENGINEERING_ONLY_NOT_A_VERIFIED_HISTORICAL_RETURN"}

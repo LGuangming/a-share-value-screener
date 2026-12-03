@@ -201,7 +201,8 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
                 (__file__,bt05_portfolio.__file__,bt05_actions.__file__,bt04.__file__,backtest_engine.__file__,technical_strategies.__file__,technical_research.__file__)},
             "limitations":["provisional_historical_universe_and_tradeability","operator_fee_assumptions_not_certified",
               "unsupported_or_unreconciled_corporate_action_blocks_execution","net_dividend_assumptions_not_certified",
-              "no_rights_fractional_delayed_shares_or_delisting_accounting",
+              "no_rights_fractional_shares_or_delisting_accounting",
+              "delayed_share_whole_position_liquidation_deferred_until_listing",
               "no_independent_calendar_certification"]}
         if opt is not None:
             contract["limitations"].append("provider_dividends_not_independently_reviewed")
