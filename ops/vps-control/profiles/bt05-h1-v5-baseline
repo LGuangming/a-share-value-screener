@@ -1,0 +1,5 @@
+#!/bin/bash
+set -Eeuo pipefail
+test "$#" = 0
+test "$(id -un)" = ashare-research
+exec /opt/ashare-research-runtime/bin/python -I -B /opt/ashare-control/h1_v5_runner.py baseline
