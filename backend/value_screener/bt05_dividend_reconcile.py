@@ -24,7 +24,7 @@ def number(x):
     return float(x)
 
 def equivalent_implementation(rows):
-    """Deduplicate only identical full payloads or ann_date-only variants.
+    """Deduplicate identical payloads or validated announcement/base-date variants.
 
     Require every variant announcement date to be valid and no later than
     the common implementation announcement. Never combine fields or cash.
@@ -35,13 +35,17 @@ def equivalent_implementation(rows):
     if not hashes:
         return None,[]
     if len(hashes)>1:
-        identities={capture.identity({k:v for k,v in r.items() if k!="ann_date"})
+        identities={capture.identity({k:v for k,v in r.items() if k not in ("ann_date","base_date")})
                     for r in impl.values()}
         if len(identities)!=1:
             return None,hashes
         try:
             imp=capture.parse_day(impl[hashes[0]]["imp_ann_date"])
             dates=[capture.parse_day(r["ann_date"]) for r in impl.values()]
+            record=capture.parse_day(impl[hashes[0]]["record_date"])
+            bases=[capture.parse_day(r["base_date"]) for r in impl.values()]
+            if len({r["base_date"] for r in impl.values()})>1 and (record is None or any(d is None or d>record for d in bases) or number(impl[hashes[0]]["base_share"])<=0):
+                return None,hashes
             if imp is None or any(d is None or d>imp for d in dates):
                 return None,hashes
         except (KeyError,TypeError,ValueError):
@@ -106,7 +110,7 @@ def candidate(code,day,prior,current,rows,withholding,source):
             result["field_assumptions"]=assumptions
         if len(hashes)>1:
             result["raw_row_sha256s"]=hashes
-            result["implementation_equivalence"]="ann_date_only"
+            result["implementation_equivalence"]=("ann_date_and_base_date" if len({r["base_date"] for r in rows if r["div_proc"]=="实施"})>1 else "ann_date_only")
         return result
     except (KeyError,TypeError,ValueError,ZeroDivisionError):
         return blocked("invalid_or_missing_distribution_fields")
