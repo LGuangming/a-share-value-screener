@@ -18,11 +18,12 @@ CBASE=Path("/var/lib/ashare-collection-work")
 RBASE=Path("/var/lib/ashare-research-work")
 RAW=CBASE/"dividend"
 WORK=RBASE/"bt05-h1-v3"
+RUN=WORK/"settlement-v3"
 REF=Path("/etc/ashare-control/bt05-h1-reference")
 START=date(2020,7,1)
 END=date(2025,12,31)
 WARMUP=date(2020,1,1)
-REV="0a944dd40c772f06dd24d6b1b637b5d90f5d150b"
+REV="5ca3dc8f56d49e0cab250069392f704a172322fc"
 DAILY=1600
 EXECUTION={"initial_cash":100000,"max_positions":5,"holding_sessions":10,"lot_size":100,
            "commission_rate":.0003,"min_commission":5,"sell_tax_rate":.0005,
@@ -123,8 +124,7 @@ def research(stage,d):
     from value_screener.technical_research import sha256,write_new
     if WORK.resolve()!=WORK:raise ValueError("Invalid H1 work root")
     WORK.mkdir(mode=0o700,exist_ok=True)
-    for name in ("signals","scratch","portfolio"):
-        p=WORK/name
+    for p in (WORK/"signals",WORK/"scratch",RUN,RUN/"portfolio"):
         if p.resolve()!=p:raise ValueError("Invalid H1 work directory")
         p.mkdir(mode=0o700,exist_ok=True)
     contract={**d,"warmup":WARMUP.isoformat(),"start":START.isoformat(),"end":END.isoformat(),"execution":EXECUTION}
@@ -132,7 +132,7 @@ def research(stage,d):
         if p.exists():
             if json.loads(p.read_text())!=doc:raise ValueError("H1 contract changed")
         else:write_new(p,doc)
-    immutable(WORK/"contract-v2.json",contract)
+    immutable(RUN/"contract.json",contract)
     immutable(WORK/"config.json",EXECUTION)
     env={"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","PYTHONPATH":d["backend"],
          "PYTHONDONTWRITEBYTECODE":"1","PYTHONNOUSERSITE":"1","TMPDIR":str(WORK/"scratch")}
@@ -147,7 +147,7 @@ def research(stage,d):
         publish("research","progress",doc)
     def call(phase,module,args,allow_blocked=False):
         state(phase,"running")
-        with (WORK/(phase+"-latest.log")).open("wb") as f:
+        with (RUN/(phase+"-latest.log")).open("wb") as f:
             with subprocess.Popen([d["python"],"-P","-m","value_screener."+module,*args],
                     cwd="/",env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as p:
                 written=0
@@ -169,22 +169,30 @@ def research(stage,d):
             if not (WORK/"signals"/"summary.json").is_file():
                 raise ValueError("Full signals required")
             state("reconcile","running")
-            candidate=WORK/"dividend-candidates.json"
+            candidate=RUN/"dividend-candidates.json"
             doc=reconcile.build(Path(d["market"]),Path(d["security"]),RAW,WORK/"scratch",
                   REF/"calendar.json",WARMUP,START,END,.2)
             immutable(candidate,doc)
+            previous=bt04.json_file(WORK/"dividend-candidates.json")
+            if any(doc[k]!=previous[k] for k in ("from","through","warmup","calendar_sha256","market_inputs","dividend_inputs","withholding_assumption")):
+                raise ValueError("H1 source scope changed")
+            prior={(x["code"],x["ex"]):x for x in previous["events"]}
+            current={(x["code"],x["ex"]):x for x in doc["events"]}
+            if prior.keys()!=current.keys():raise ValueError("H1 event grain changed")
+            transitions=Counter((prior[k]["kind"],current[k]["kind"]) for k in prior)
+            immutable(RUN/"transition-summary.json",{"transitions":[{"before":a,"after":b,"count":n} for (a,b),n in sorted(transitions.items())],"blocked_reasons":dict(Counter(x["reason"] for x in doc["events"] if x["kind"]=="blocked"))})
             counts=Counter(x["kind"] for x in doc["events"])
             publish("research","reconcile",{"status":"BT05_H1_RECONCILE_V1",**doc["counts"],
                 "cash_only":counts["cash_only"],"cash_bonus_same_day":counts["cash_bonus_same_day"],
                 "other":sum(v for k,v in counts.items() if k not in ("cash_only","cash_bonus_same_day","blocked"))})
             h=sha256(candidate)
-            # Provider mode also supports reconciled same-day bonus shares.
+            # Provider mode supports reconciled same-day and delayed shares.
             # Preserve explicit blocked events and fractional-share hard stops.
             provider_document(candidate,h)
             action=["--actions",str(candidate),"--provider-candidate-sha256",h]
             phase="preflight"
             # Always rerun preflight on exact current sources; private new receipt.
-            pre=WORK/("preflight-"+str(time.time_ns())+".json")
+            pre=RUN/("preflight-"+str(time.time_ns())+".json")
             call(phase,"bt05_preflight",common+period+warm+action+
                  ["--dividend",str(RAW),"--benchmark",str(REF/"benchmark-000300.SH.json"),"--output",str(pre)],allow_blocked=True)
             pre_doc=bridge.clean_report("preflight",bt04.json_file(pre))
@@ -195,18 +203,18 @@ def research(stage,d):
             if pre_doc["research_preflight_pass"] is not True:raise ValueError("Preflight blocked")
             phase="portfolio"
             call(phase,"bt05_research",common+period+action+["--signals",str(WORK/"signals"),
-                 "--output",str(WORK/"portfolio"),"--config",str(WORK/"config.json")])
-            out=bt04.json_file(WORK/"portfolio"/"summary.json")
+                 "--output",str(RUN/"portfolio"),"--config",str(WORK/"config.json")])
+            out=bt04.json_file(RUN/"portfolio"/"summary.json")
             # Verify checkpoint chain and compare the existing price index.
             from value_screener import bt05_walk_forward as wf
             sessions=bt04.read_calendar(REF/"calendar.json",START,END)
             levels,ref=wf.benchmark(REF/"benchmark-000300.SH.json",sessions)
             comparisons={}
             for name,result in out["results"].items():
-                comp=wf.comparison(WORK/"portfolio",out,name,levels,sessions,EXECUTION["initial_cash"])
+                comp=wf.comparison(RUN/"portfolio",out,name,levels,sessions,EXECUTION["initial_cash"])
                 comparisons[name]=comp
                 result["metrics"].update({k:comp[k] for k in ("benchmark_return","excess_return_difference","benchmark_max_drawdown")})
-            immutable(WORK/"benchmark-comparison.json",{"benchmark":ref,"results":comparisons,"formal_backtest_ready":False})
+            immutable(RUN/"benchmark-comparison.json",{"benchmark":ref,"results":comparisons,"formal_backtest_ready":False})
             # Retain full result privately; publish a bounded numeric summary.
             safe=bridge.clean_report("portfolio",out)
             publish("research","portfolio",{"status":"BT05_ENGINEERING_ONLY_NOT_CERTIFIED",
@@ -216,7 +224,7 @@ def research(stage,d):
         except Exception:
             import traceback
             # Private local diagnostics, never passed through Bridge reports.
-            with (WORK/"baseline-error-latest.log").open("w") as f:
+            with (RUN/"baseline-error-latest.log").open("w") as f:
                 traceback.print_exc(file=f)
             state(phase,"blocked" if phase=="reconcile" else "failed",2)
             return 2
