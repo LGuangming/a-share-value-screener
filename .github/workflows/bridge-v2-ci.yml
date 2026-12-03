@@ -14,3 +14,6 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s ops/vps-control -p 'test_release_*.py' -v
       - run: python3 -m py_compile ops/vps-control/release_*.py ops/vps-control/h1_v5_runner.py
+      - run: python3 -m py_compile ops/vps-control/worker.py
+      - run: bash -n ops/vps-control/install-h1-v5.sh && bash -n ops/vps-control/register-h1-v5.sh && bash -n ops/vps-control/profiles/bt05-h1-v5-baseline
+      - run: python3 -m unittest discover -s ops/vps-control -p 'test_worker_v5.py' -v
