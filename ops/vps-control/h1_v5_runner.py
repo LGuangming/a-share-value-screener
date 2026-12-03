@@ -168,8 +168,13 @@ def research(stage,d):
                 publish("research","signals",bridge.clean_report("signals",bt04.json_file(WORK/"signals"/"summary.json")) |
                         {"status":"BT04_RESEARCH_ONLY_NOT_CERTIFIED"})
                 state("signals","completed",0);return 0
-            if not (WORK/"signals"/"summary.json").is_file():
-                raise ValueError("Full signals required")
+            # Rebuild signals in the V5 directory rather than reuse uncertified V4 artifacts.
+            signals=RUN/"signals"
+            if not (signals/"summary.json").is_file():
+                call("signals","bt04_research",common+period+warm+
+                     ["--output",str(signals),"--shards","16","--provisional"])
+            if not (signals/"summary.json").is_file():
+                raise ValueError("Full V5 signals required")
             state("reconcile","running")
             candidate=RUN/"dividend-candidates.json"
             doc=reconcile.build(Path(d["market"]),Path(d["security"]),RAW,WORK/"scratch",
@@ -209,7 +214,7 @@ def research(stage,d):
                 "resource_observation":pre_doc["resources"]})
             if pre_doc["research_preflight_pass"] is not True:raise ValueError("Preflight blocked")
             phase="portfolio"
-            call(phase,"bt05_research",common+period+action+["--signals",str(WORK/"signals"),
+            call(phase,"bt05_research",common+period+action+["--signals",str(signals),
                  "--output",str(RUN/"portfolio"),"--config",str(WORK/"config.json")])
             out=bt04.json_file(RUN/"portfolio"/"summary.json")
             # Verify checkpoint chain and compare the existing price index.
