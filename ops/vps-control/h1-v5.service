@@ -1,0 +1,25 @@
+[Unit]
+Description=A-share BT05 H1 V5 research baseline
+After=local-fs.target
+ConditionPathExists=/etc/ashare-control/h1-v5.json
+
+[Service]
+Type=oneshot
+User=ashare-research
+ExecStart=/opt/ashare-research-runtime/bin/python -B /opt/ashare-control/h1_v5_runner.py baseline
+WorkingDirectory=/
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+ReadWritePaths=/var/lib/ashare-research-work/bt05-h1-v3 /var/lib/ashare-control
+MemoryMax=2G
+TasksMax=64
+TimeoutStartSec=12h
+UMask=0077
