@@ -18,12 +18,12 @@ CBASE=Path("/var/lib/ashare-collection-work")
 RBASE=Path("/var/lib/ashare-research-work")
 RAW=CBASE/"dividend"
 WORK=RBASE/"bt05-h1-v3"
-RUN=WORK/"settlement-v3"
+RUN=WORK/"settlement-v4"
 REF=Path("/etc/ashare-control/bt05-h1-reference")
 START=date(2020,7,1)
 END=date(2025,12,31)
 WARMUP=date(2020,1,1)
-REV="5ca3dc8f56d49e0cab250069392f704a172322fc"
+REV="78336d3de795479d172811de616a18d30747d416"
 DAILY=1600
 EXECUTION={"initial_cash":100000,"max_positions":5,"holding_sessions":10,"lot_size":100,
            "commission_rate":.0003,"min_commission":5,"sell_tax_rate":.0005,
@@ -172,6 +172,8 @@ def research(stage,d):
             candidate=RUN/"dividend-candidates.json"
             doc=reconcile.build(Path(d["market"]),Path(d["security"]),RAW,WORK/"scratch",
                   REF/"calendar.json",WARMUP,START,END,.2)
+            if doc!=bt04.json_file(WORK/"settlement-v3"/"dividend-candidates.json"):
+                raise ValueError("Float-only revision changed settlement candidate")
             immutable(candidate,doc)
             previous=bt04.json_file(WORK/"dividend-candidates.json")
             if any(doc[k]!=previous[k] for k in ("from","through","warmup","calendar_sha256","market_inputs","dividend_inputs","withholding_assumption")):
