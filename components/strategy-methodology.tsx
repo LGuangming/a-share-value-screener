@@ -45,20 +45,20 @@ const guides:Record<string,Guide>={
     ],
   },
   quality_momentum_v0:{
-    tag:"QUALITY MOMENTUM / PLANNED",
+    tag:"QUALITY MOMENTUM / DAILY SCREEN",
     title:"盈利质量 × 价格动量 × 估值",
     subtitle:"组合盈利质量、价格动量和估值因子。",
     steps:[
-      {title:"历史时点股票池",detail:"历史沪深主板股票池，包含退市及历史风险警示记录。"},
-      {title:"质量因子",detail:"分析盈利、现金流、资产负债结构及财报一致性。"},
-      {title:"估值因子",detail:"采用历史时点的市值与PB等估值指标。"},
-      {title:"动量因子",detail:"采用复权价格分析趋势、收益和波动。"},
-      {title:"组合与调仓",detail:"20个交易日调仓周期；观察收益、风险暴露、换手率及交易成本。"},
+      {title:"历史时点股票池",detail:"当前非ST沪深主板，排除金融行业；历史时点股票池另行验收。"},
+      {title:"质量因子",detail:"采用同一可比财报期、严格早于筛选日披露的累计净利润/总资产及累计经营现金流/总资产。"},
+      {title:"估值因子",detail:"采用筛选日正值PB的倒数（1/PB），缺失不填零。"},
+      {title:"动量因子",detail:"最近60个交易日复权收益率；需61个连续有效观察及20日平均成交额至少5000万元。"},
+      {title:"组合与调仓",detail:"四因子等权百分位排名，取前20%且盈利、现金流、动量为正；每日候选观察，20日调仓仅为待回测参数。"},
     ],
   },
 };
 
-export default function StrategyMethodology({strategy,technicalReady=false}:{strategy:StrategyDefinition;technicalReady?:boolean}){
+export default function StrategyMethodology({strategy,technicalReady=false,qualityReady=false}:{strategy:StrategyDefinition;technicalReady?:boolean;qualityReady?:boolean}){
   const guide=guides[strategy.id];
   if(!guide) return <section className="panel"><h2>筛选方法待登记</h2><p>{strategy.notes}</p></section>;
   return <div className="strategy-view-enter" aria-live="polite">
@@ -66,7 +66,7 @@ export default function StrategyMethodology({strategy,technicalReady=false}:{str
       <span className="hero-label">{guide.tag}</span>
       <h2>{guide.title}</h2><p>{guide.subtitle}</p>
     </div><div className="hero-formula"><Scale size={24}/>
-      <strong>{strategy.status==="live"?"已运行每日筛选":isTechnicalId(strategy.id)?technicalReady?"每日筛选运行中":"每日筛选待更新":"研究规则，尚未正式认证"}</strong>
+      <strong>{strategy.status==="live"?"已运行每日筛选":strategy.id==="quality_momentum_v0"?qualityReady?"每日筛选运行中":"每日筛选待更新":isTechnicalId(strategy.id)?technicalReady?"每日筛选运行中":"每日筛选待更新":"研究规则，尚未正式认证"}</strong>
       <small>策略版本：{strategy.version}</small>
     </div></div>
     <section className="panel">

@@ -28,3 +28,17 @@ test("technical strategy summary distinguishes published zero, unavailable, and 
  const r=group(trend,"trend",x,"2026-12-04").rows[0];
  assert.equal(r.market_cap_yuan,null);assert.equal(r.is_candidate,true);
 });
+
+test("quality snapshot validates complete zero results but rejects absent coverage and invalid candidates",()=>{
+ const src=fs.readFileSync(path.join(__dirname,"../lib/quality-momentum.ts"),"utf8"),m={exports:{}};
+ new Function("module","exports",ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(m,m.exports);
+ const validate=m.exports.validateQualitySnapshot;
+ const x={schema:"quality-momentum-daily-v1",status:"research_preview",strategy:"quality_momentum_v0",version:"0.2.0",financial_source:"postgresql_financial_reports",trade_date:"2026-12-04",report_date:"2026-09-30",coverage:{eligible:100,market_ready:80,ready:50,rank_cutoff_count:10},rows:[]};
+ assert.equal(validate(x).rows.length,0);
+ assert.throws(()=>validate({...x,coverage:{...x.coverage,ready:0,rank_cutoff_count:0}}));
+ const row={ts_code:"600001.SH",name:"sample",industry:"制造",price:10,score:.9,roa_ytd:.08,cashflow_assets_ytd:.1,pb:1,book_yield:1,momentum60:.2,amount20_yuan:60000000,report_date:x.report_date};
+ assert.equal(validate({...x,rows:[row]}).rows.length,1);
+ assert.throws(()=>validate({...x,rows:[row,row]}));
+ assert.throws(()=>validate({...x,rows:[{...row,momentum60:-.1}]}));
+ assert.throws(()=>validate({...x,rows:[{...row,report_date:"2026-06-30"}]}));
+});

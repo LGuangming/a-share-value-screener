@@ -8,6 +8,7 @@ import {
 import { Empty } from "@/components/empty";
 import StrategySwitch from "@/components/strategy-switch";
 import {technicalPublication} from "@/lib/technical-publication";
+import {qualityPublication} from "@/lib/quality-publication";
 import ReviewReasons from "@/components/review-reasons";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ export const metadata = { title: "交易观察" };
 
 export default async function SignalsPage({ searchParams }: { searchParams: Promise<{strategy?: string}> }) {
   const query = await searchParams;
-  const [{snapshot},technical] = await Promise.all([latestSnapshot(),technicalPublication()]);
+  const [{snapshot},technical,quality] = await Promise.all([latestSnapshot(),technicalPublication(),qualityPublication()]);
   const rows = snapshot ? await screeningRows(snapshot.trade_date, "netnet_v1") : [];
   const observed = rows
     .filter(row => row.is_candidate && row.signal !== "NOT_ELIGIBLE")
@@ -35,7 +36,7 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
       <div className="eyebrow">TRADING OBSERVATIONS / MULTI-STRATEGY</div><h1>交易观察</h1>
       <p className="page-lead">按复核优先级查看Net-Net候选股票及风险事项。</p>
     </div><div className="date-tag"><Activity size={17}/> {snapshot?.trade_date ?? "等待发布"}</div></div>
-    <StrategySwitch mode="signals" requestedId={query.strategy} technicalReady={technical.state==="ready" && technical.snapshot.trade_date===snapshot?.trade_date}>
+    <StrategySwitch mode="signals" requestedId={query.strategy} technicalReady={technical.state==="ready" && technical.snapshot.trade_date===snapshot?.trade_date} qualityReady={quality.state==="ready"&&quality.snapshot.trade_date===snapshot?.trade_date}>
     <div className="review-overview" aria-label="观察池自动复核概况">
       <div><span>候选观察股票</span><strong>{observed.length}</strong><small>Net-Net候选池</small></div>
       <div><span>初评通过</span><strong>{approved}</strong><small>暂无重点风险项</small></div>
