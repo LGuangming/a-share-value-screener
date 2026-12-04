@@ -35,8 +35,10 @@ for u in ashare-vps-control ashare-research-worker ashare-collection-worker asha
     case "$(systemctl show -p ActiveState --value "$u.service")" in inactive|failed) ;; *) echo "BLOCK: active $u; retry authorization in idle window"; exit 1;; esac
 done
 systemctl is-active --quiet ashare-vps-control.timer
-systemctl stop ashare-vps-control.timer
+systemctl is-active --quiet ashare-operations-worker.timer
 backup=$(mktemp -d /root/ashare-production-auth-backup.XXXXXX)
+repair_dropin=/etc/systemd/system/ashare-operations-worker.service.d/60-bt05-v5-repair.conf
+repair_root=/var/lib/ashare-research-work/bt05-h1-v3/settlement-v5
 changed=0
 committed=0
 finish(){
@@ -45,17 +47,21 @@ finish(){
     set +e
     if (( changed && !committed )); then
         systemctl disable --now ashare-authorized-release.timer ashare-authorized-technical.timer
-        cp -a "$backup/config.json" "$cfg/config.json"
+        cp -a "$backup/config.json" "$backup/operations-worker.json" "$cfg/"
+        rm -f "$repair_dropin"
         rm -f "$dest/production_authorized_tasks.py"
         for u in ashare-authorized-release ashare-authorized-technical; do rm -f "/etc/systemd/system/$u.service" "/etc/systemd/system/$u.timer"; done
         systemctl daemon-reload
     fi
-    systemctl start ashare-vps-control.timer || rc=1
+    systemctl start ashare-vps-control.timer ashare-operations-worker.timer || rc=1
     echo "Authorization backup: $backup"
     exit "$rc"
 }
 trap finish EXIT
-case "$(systemctl show -p ActiveState --value ashare-vps-control.service)" in inactive|failed) ;; *) exit 1;; esac
+systemctl stop ashare-vps-control.timer ashare-operations-worker.timer
+for u in ashare-vps-control ashare-operations-worker ashare-research-worker; do
+    case "$(systemctl show -p ActiveState --value "$u.service")" in inactive|failed) ;; *) echo "BLOCK: active $u"; exit 1;; esac
+done
 python3 - <<'PY'
 import json
 from pathlib import Path
@@ -63,11 +69,17 @@ for p in Path("/var/lib/ashare-control").glob("issue-*.json"):
     if json.loads(p.read_text()).get("delivery")!="closed": raise SystemExit("BLOCK: outstanding Bridge receipt")
 PY
 # Existing installs are never silently overwritten.
-for p in "$dest/production_authorized_tasks.py" /etc/systemd/system/ashare-authorized-{release,technical}.{service,timer}; do
+for p in "$dest/production_authorized_tasks.py" "$repair_dropin" /etc/systemd/system/ashare-authorized-{release,technical}.{service,timer}; do
     test ! -e "$p" && test ! -L "$p"
 done
-cp -a "$cfg/config.json" "$backup/"
+test -d "$repair_root" && test "$(realpath "$repair_root")" = "$repair_root"
+test "$(stat -c %u "$repair_root")" = "$(id -u ashare-research)"
+runuser -u ashare-research -- test -w "$repair_root"
+cp -a "$cfg/config.json" "$cfg/operations-worker.json" "$backup/"
 changed=1
+install -d -o root -g root -m 0755 "$(dirname "$repair_dropin")"
+printf '[Service]\nReadWritePaths=%s\n' "$repair_root" >"$repair_dropin"
+chmod 0644 "$repair_dropin"
 install -d -o root -g root -m 0755 /var/lib/ashare-control-snapshots
 install -o root -g root -m 0644 "$src/production_authorized_tasks.py" "$dest/production_authorized_tasks.py"
 /usr/bin/python3 "$dest/production_authorized_tasks.py" check
@@ -104,21 +116,30 @@ import json,os,subprocess,tempfile
 from pathlib import Path
 p=Path("/etc/ashare-control/config.json")
 d=json.loads(p.read_text()); reports=d.setdefault("reports",{})
+w=Path("/etc/ashare-control/operations-worker.json")
+worker=json.loads(w.read_text())
+assert d["operation_targets"]==worker["operation_targets"]
+target=d["operation_targets"]["bt05-v5"]
+assert target["root"]=="/var/lib/ashare-research-work/bt05-h1-v3/settlement-v5"
+target["operations"]=sorted(set(target["operations"])|{"mkdir","ensure_directory","repair_directories"})
+worker["operation_targets"]["bt05-v5"]=target
 for alias,spec in {
  "production-deploy-status":{"kind":"deployment","file":"/var/lib/ashare-control-snapshots/production-deployment.json"},
  "technical-screen-status":{"kind":"progress","file":"/var/lib/ashare-control-snapshots/technical-screen-progress.json"},
 }.items():
     if alias in reports and reports[alias]!=spec:raise ValueError("existing report alias conflict")
     reports[alias]=spec
-fd,tmp=tempfile.mkstemp(dir=p.parent,prefix=".production-auth-");os.close(fd)
-try:
-    subprocess.run(["cp","--preserve=mode,ownership","--",str(p),tmp],check=True)
-    with open(tmp,"w") as f: json.dump(d,f,indent=2);f.write("\n");f.flush();os.fsync(f.fileno())
-    os.replace(tmp,p)
-finally:
-    if os.path.exists(tmp):os.unlink(tmp)
+for path,doc in ((p,d),(w,worker)):
+    fd,tmp=tempfile.mkstemp(dir=path.parent,prefix=".production-auth-");os.close(fd)
+    try:
+        subprocess.run(["cp","--preserve=mode,ownership","--",str(path),tmp],check=True)
+        with open(tmp,"w") as f: json.dump(doc,f,indent=2);f.write("\n");f.flush();os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
 PY
 runuser -u ashare-control -- /usr/bin/python3 -I -c 'import sys;sys.path.insert(0,"/opt/ashare-control");import bridge;d=bridge.config("/etc/ashare-control/config.json");assert d["reports"]["production-deploy-status"]["kind"]=="deployment";assert d["reports"]["technical-screen-status"]["kind"]=="progress";print("BRIDGE READ-ONLY REPORT AUTHORIZATION PASS")'
+runuser -u ashare-research -- /usr/bin/python3 -I -c 'import sys;from pathlib import Path;sys.path.insert(0,"/opt/ashare-control");import worker;d=worker.config(Path("/etc/ashare-control/operations-worker.json"),"operations");assert "repair_directories" in d["operation_targets"]["bt05-v5"]["operations"];print("BT05 V5 OWNED DIRECTORY REPAIR AUTHORIZATION PASS")'
 systemd-analyze verify /etc/systemd/system/ashare-authorized-{release,technical}.{service,timer}
 systemctl daemon-reload
 # Authorization installs schedules; no immediate service start, image pull or scan.
