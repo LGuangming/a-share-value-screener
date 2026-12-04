@@ -88,12 +88,30 @@ finish(){
 }
 trap finish EXIT
 for u in "${units[@]}"; do systemctl stop "$u.timer"; done
-for u in "${units[@]}"; do
-    case "$(systemctl show -p ActiveState --value "$u.service")" in
-        inactive|failed) ;;
-        *) echo "Active worker: $u; no installed files changed" >&2; exit 1 ;;
-    esac
+# Stopping timers does not stop a running oneshot worker. Allow an idle
+# polling invocation to finish naturally; never kill an active research job.
+deadline=$((SECONDS + 120))
+while :; do
+    busy=()
+    for u in "${units[@]}"; do
+        state="$(systemctl show -p ActiveState --value "$u.service")"
+        job="$(systemctl show -p Job --value "$u.service")"
+        case "$state" in
+            inactive|failed)
+                if [[ -n "$job" && "$job" != 0 ]]; then busy+=("$u:$state:job=$job"); fi ;;
+            *) busy+=("$u:$state") ;;
+        esac
+    done
+    if (( ${#busy[@]} == 0 )); then break; fi
+    if (( SECONDS >= deadline )); then
+        printf 'Active worker after drain window: %s\n' "${busy[@]}" >&2
+        echo "No installed files changed; retry after current work completes" >&2
+        exit 1
+    fi
+    printf 'Waiting for natural worker exit: %s\n' "${busy[*]}"
+    sleep 2
 done
+echo "BR04 WORKER DRAIN PASS"
 /usr/bin/python3 - <<'PY'
 import json
 from pathlib import Path
