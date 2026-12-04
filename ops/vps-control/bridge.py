@@ -30,7 +30,7 @@ PROFILE=re.compile(r"[a-z][a-z0-9_-]{0,39}\Z")
 REPO=re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 MAX_RESPONSE=2_000_000
 TTL=900
-VERSION=9  # BR04: owner-side inspection, verified directory repair and bounded workflow evidence
+VERSION=10  # BR04: locally approved plans, periodic maintenance and verified recovery
 PROFILE_LANES={"research","collection"}
 LANES=PROFILE_LANES|{"operations"}
 SPOOL=Path("/var/lib/ashare-control-spool")
@@ -288,7 +288,9 @@ def inspect_request(doc,cfg):
     except PermissionError:return {"status":"unavailable","reason":"permission_denied"}
     except (OSError,ValueError):return {"status":"unavailable","reason":"unsafe_or_unreadable_path"}
 
-OPERATION_NAMES={"mkdir","ensure_directory_mode","ensure_directory","hash_file","log_summary","write_note","run_command","workflow","stat","list","repair_directories"}
+OPERATION_NAMES={"mkdir","ensure_directory_mode","ensure_directory","hash_file","log_summary","write_note","run_command","workflow","stat","list","repair_directories","verify_directory","run_plan","plan_status"}
+PLAN_OPS={"stat","list","log_summary","hash_file","ensure_directory","repair_directories","verify_directory","run_command"}
+PERIODIC_PLAN_OPS=PLAN_OPS-{"run_command"}
 DIR_OPERATIONS={"mkdir","ensure_directory_mode","ensure_directory"}
 OPERATION_ROOT=Path("/var/lib/ashare-research-work")
 OPERATION_MODES={"0700":0o700,"0750":0o750}
@@ -305,6 +307,9 @@ def validate_operation(doc, nested=False):
     if not isinstance(op,str) or op not in OPERATION_NAMES:
         raise ValueError("Invalid operation")
     if doc["task"]=="inspect" and op not in INSPECT_OPS:raise ValueError("Invalid inspect operation")
+    if op in ("run_plan","plan_status"):
+        if nested or set(doc)!=base|{"plan"} or not isinstance(doc["plan"],str) or not PROFILE.fullmatch(doc["plan"]):raise ValueError("Invalid plan alias")
+        return
     if op=="repair_directories":
         if set(doc)!=base|{"directories"} or not isinstance(doc["directories"],list) or not 1<=len(doc["directories"])<=8:
             raise ValueError("Invalid repair directory plan")
@@ -323,7 +328,7 @@ def validate_operation(doc, nested=False):
                 raise ValueError("Invalid workflow step")
             validate_operation({**step,"schema":SCHEMA,"task":"operate","target":doc["target"]},True)
         return
-    extras={"relative","mode"} if op in DIR_OPERATIONS else {"command"} if op=="run_command" else {"relative","text"} if op=="write_note" else {"relative"}
+    extras={"relative","mode"} if op in DIR_OPERATIONS|{"verify_directory"} else {"command"} if op=="run_command" else {"relative","text"} if op=="write_note" else {"relative"}
     if set(doc)!=base|extras:raise ValueError("Invalid operation fields")
     if op=="run_command":
         if not isinstance(doc["command"],str) or not PROFILE.fullmatch(doc["command"]):
@@ -331,7 +336,7 @@ def validate_operation(doc, nested=False):
         return
     if not inspect_relative(doc["relative"]) and op not in ("stat","list"):
         raise ValueError("Operation must not change target root")
-    if op in DIR_OPERATIONS and (not isinstance(doc["mode"],str) or doc["mode"] not in OPERATION_MODES):
+    if op in DIR_OPERATIONS|{"verify_directory"} and (not isinstance(doc["mode"],str) or doc["mode"] not in OPERATION_MODES):
         raise ValueError("Invalid mode")
     if op=="write_note":
         if not doc["relative"].endswith(".note.txt") or not isinstance(doc["text"],str) or len(doc["text"].encode())>512 or any(ord(c)<32 and c not in "\n\t" for c in doc["text"]):
@@ -341,7 +346,7 @@ def validate_operation_targets(targets):
     if not isinstance(targets,dict) or len(targets)>16:
         raise ValueError("Invalid operation targets")
     for alias,spec in targets.items():
-        if not isinstance(alias,str) or not PROFILE.fullmatch(alias) or not isinstance(spec,dict) or not {"root","operations"}<=set(spec) or set(spec)-{"root","operations","commands"}:
+        if not isinstance(alias,str) or not PROFILE.fullmatch(alias) or not isinstance(spec,dict) or not {"root","operations"}<=set(spec) or set(spec)-{"root","operations","commands","plans"}:
             raise ValueError("Invalid operation target")
         root=local_path(spec["root"])
         if root==OPERATION_ROOT or not root.is_relative_to(OPERATION_ROOT):
@@ -353,11 +358,15 @@ def validate_operation_targets(targets):
         if not isinstance(commands,list) or len(commands)>16 or any(not isinstance(x,str) or not PROFILE.fullmatch(x) for x in commands) or len(set(commands))!=len(commands):
             raise ValueError("Invalid command aliases")
         if ("run_command" in ops)!=bool(commands):raise ValueError("Commands require explicit aliases")
+        plans=spec.get("plans",[])
+        if not isinstance(plans,list) or len(plans)>16 or any(not isinstance(x,str) or not PROFILE.fullmatch(x) for x in plans) or len(set(plans))!=len(plans):raise ValueError("Invalid plan aliases")
+        if bool({"run_plan","plan_status"}&set(ops))!=bool(plans):raise ValueError("Plans require explicit aliases")
 
 def operation_allowed(doc,cfg):
     validate_operation(doc)
     spec=cfg.get("operation_targets",{}).get(doc["target"])
     if not spec or doc["operation"] not in spec["operations"]:return False
+    if doc["operation"] in ("run_plan","plan_status"):return doc["plan"] in spec.get("plans",[])
     if doc["operation"]=="repair_directories":return "ensure_directory" in spec["operations"]
     if doc["operation"]=="workflow":
         return all(operation_allowed({**step,"schema":SCHEMA,"task":"operate","target":doc["target"]},cfg) for step in doc["steps"])
@@ -518,7 +527,7 @@ def diagnostics(doc,cfg,state):
     task=doc["task"]
     if task=="inspect":return inspect_request(doc,cfg)
     if task=="capabilities":
-        return {**({"operation_targets":{k:v["operations"] for k,v in cfg["operation_targets"].items()}} if cfg.get("operation_targets") else {}),**({"inspect_targets":{k:v["operations"] for k,v in cfg["inspect_targets"].items()}} if cfg.get("inspect_targets") else {}),"status":"completed","bridge_version":VERSION,"inventory":sorted(cfg.get("inventory",{})),
+        return {**({"plan_targets":{k:v["plans"] for k,v in cfg.get("operation_targets",{}).items() if v.get("plans")}}),**({"operation_targets":{k:v["operations"] for k,v in cfg["operation_targets"].items()}} if cfg.get("operation_targets") else {}),**({"inspect_targets":{k:v["operations"] for k,v in cfg["inspect_targets"].items()}} if cfg.get("inspect_targets") else {}),"status":"completed","bridge_version":VERSION,"inventory":sorted(cfg.get("inventory",{})),
                 "reports":{k:v["kind"] for k,v in cfg.get("reports",{}).items()},
                 "profiles":sorted(cfg["profiles"]),"async_profiles":cfg.get("async_profiles",{}),"async_execution":bool(cfg.get("async_profiles")),"raw_logs":False,"remote_shell":False}
     if task=="data_inventory":
@@ -645,7 +654,7 @@ def queue_result(old):
     result={"status":state,"profile":old["profile"],**numeric(doc,("exit_code","elapsed_seconds"))}
     if old["lane"]=="operations":
         reason=doc.get("reason")
-        if reason in ("not_enabled","not_found","permission_denied","unsafe_path","mode_mismatch","not_owner","already_exists","local_execution_error","content_mismatch","oversized","command_not_enabled","interrupted_command","step_failed"):result["reason"]=reason
+        if reason in ("not_enabled","not_found","permission_denied","unsafe_path","mode_mismatch","not_owner","already_exists","local_execution_error","content_mismatch","oversized","command_not_enabled","interrupted_command","step_failed","plan_not_enabled","plan_changed","plan_not_run","invalid_checkpoint"):result["reason"]=reason
         if state=="completed" and doc.get("changed") in (True,False) and type(doc.get("changed")) is bool:
             result["changed"]=doc["changed"]
         result.update(numeric(doc,("steps_completed","steps_total","attempts","bytes_examined","size_bytes")))
@@ -654,7 +663,12 @@ def queue_result(old):
         if isinstance(doc.get("last_signature"),str) and doc["last_signature"] in INSPECT_SIGNATURES:result["last_signature"]=doc["last_signature"]
         if state=="completed" and "inspection" in doc:
             result["inspection"]=clean_inspection(old["operation_request"]["operation"],doc["inspection"])
-        result.update(numeric(doc,("directories_checked","directories_changed")))
+        result.update(numeric(doc,("directories_checked","directories_changed","verified_steps","repair_steps","started_unix","finished_unix","next_due_unix")))
+        if old["operation_request"]["operation"] in ("run_plan","plan_status"):
+            result["plan"]=old["operation_request"]["plan"]
+            if doc.get("plan_state") in ("running","completed","failed","timeout","rejected","interrupted_unknown_do_not_retry"):result["plan_state"]=doc["plan_state"]
+            if doc.get("failed_operation") in PLAN_OPS:result["failed_operation"]=doc["failed_operation"]
+            if isinstance(doc.get("plan_sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",doc["plan_sha256"]):result["plan_sha256"]=doc["plan_sha256"]
         result["operation"]=old["operation_request"]["operation"]
         result["target"]=old["operation_request"]["target"]
     if state=="running":return result
