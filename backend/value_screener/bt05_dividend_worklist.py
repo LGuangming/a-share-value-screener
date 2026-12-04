@@ -33,8 +33,12 @@ def diagnose(rows):
     else:
         reason = "multiple_implementations_same_economic_fields_review"
     representative,hashes=reconcile.equivalent_implementation(rows)
+    equivalent=representative is not None and len(hashes)>1
+    base_diff=len({r.get("base_date") for r in distinct})>1
+    equivalence=("ann_date_and_base_date" if base_diff else "ann_date_only") if equivalent else None
     return {"diagnostic":reason, "matching_rows":len(rows),
-            "ann_date_only_equivalent":representative is not None and len(hashes)>1,
+            "ann_date_only_equivalent":equivalence=="ann_date_only",
+            "implementation_equivalence":equivalence,
             "distinct_implemented_rows":len(distinct),
             "varying_economic_fields":varying,
             "raw_rows":[{"sha256":capture.identity(r),"row":r} for r in rows]}
@@ -72,7 +76,7 @@ def build(candidate, raw, calendar):
             if representative is None or event.get("raw_row_sha256")!=capture.identity(representative):
                 raise ValueError("Candidate raw implementation mismatch")
             if len(hashes)>1:
-                if (event.get("implementation_equivalence")!="ann_date_only" or
+                if (event.get("implementation_equivalence")!=detail["implementation_equivalence"] or
                     event.get("raw_row_sha256s")!=hashes):
                     raise ValueError("Candidate equivalent implementation lineage mismatch")
             elif "raw_row_sha256s" in event or "implementation_equivalence" in event:
