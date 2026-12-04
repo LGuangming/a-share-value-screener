@@ -150,6 +150,7 @@ def parse_request(issue,actors,now):
             if not isinstance(doc["target"],str) or not PROFILE.fullmatch(doc["target"]):return None
             if doc["operation"] not in ("stat","list","log_summary"):return None
             inspect_relative(doc["relative"])
+            if doc["operation"]=="log_summary" and not doc["relative"]:return None
         elif doc.get("task")=="run_profile" and set(doc)=={"schema","task","profile"}:
             if not isinstance(doc["profile"],str) or not PROFILE.fullmatch(doc["profile"]):return None
         else:return None
