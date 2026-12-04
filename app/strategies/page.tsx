@@ -15,8 +15,8 @@ export default async function StrategiesPage() {
   if(technical.state==="ready" && snapshot?.trade_date===technical.snapshot.trade_date){
     for(const s of strategies)if(isTechnicalId(s.id))counts.set(s.id,technical.snapshot.strategies[s.id].length);
   }
-  const enabled = strategies.filter(x => x.status === "live" || isTechnicalId(x.id)).length;
-  const research = strategies.filter(x => x.status === "research").length;
+  const enabled = counts.size;
+  const research = strategies.filter(x => (x.status === "live" || isTechnicalId(x.id)) && !counts.has(x.id)).length;
   const planned = strategies.filter(x=>x.status==="planned").length;
   return <main className="page-container">
     <div className="page-top"><div>
@@ -26,8 +26,8 @@ export default async function StrategiesPage() {
     </div><span className="date-tag"><Layers3 size={17}/> 已登记 {strategies.length} 套策略</span></div>
     <div className="stats-grid">
       <div className="stat-card"><span>策略总数</span><strong>{strategies.length}</strong><small>按策略独立管理</small></div>
-      <div className="stat-card"><span>每日筛选已启用</span><strong className="stat-green">{enabled}</strong><small>含研究预筛，非盈利认证</small></div>
-      <div className="stat-card"><span>研究测试</span><strong>{research}</strong><small>未通过正式回测认证</small></div>
+      <div className="stat-card"><span>每日筛选运行中</span><strong className="stat-green">{enabled}</strong><small>含研究预筛，非盈利认证</small></div>
+      <div className="stat-card"><span>每日筛选待更新</span><strong>{research}</strong><small>未取得当日结果</small></div>
       <div className="stat-card"><span>等待开发</span><strong>{planned}</strong><small>待上线</small></div>
     </div>
     <section className="panel strategy-library">
@@ -45,7 +45,7 @@ export default async function StrategiesPage() {
             <td>{s.family}</td>
             <td className="strategy-description">{s.description}</td>
             <td className="strategy-description">{s.requirements.map(req=>requirementLabels[req] ?? req).join("、")}</td>
-            <td><span className={`strategy-state strategy-state-${s.status}`}>{isTechnicalId(s.id)?counts.has(s.id)?"研究预筛已发布":"研究预筛待发布":strategyStatusLabel[s.status]}</span></td>
+            <td><span className={`strategy-state strategy-state-${counts.has(s.id)?"live":s.status}`}>{isTechnicalId(s.id)?counts.has(s.id)?"每日筛选运行中":"每日筛选待更新":s.status==="live"&&!counts.has(s.id)?"每日筛选待更新":strategyStatusLabel[s.status]}</span></td>
             <td>{counts.get(s.id)??"—"}{counts.has(s.id)&&snapshot&&<div className="stock-meta">{snapshot.trade_date}</div>}</td><td>{s.id==="oversold_reversion_v0"?"5–20交易日（拟）":"—"}</td><td>—</td><td>—</td>
             <td><Link className="inline-link" href={`/backtest?strategy=${encodeURIComponent(s.id)}`}>查看回测</Link></td>
             <td><Link className="inline-link" href={`/strategies/${encodeURIComponent(s.id)}`} aria-label={`查看${s.name}详情`}>查看 <ArrowUpRight size={14}/></Link></td>
