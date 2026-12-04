@@ -107,7 +107,7 @@ export default function StrategySwitch({
       </details>}
     </section>
     {showSummary ? <div className="strategy-view-enter">{summary}</div> : mode === "methodology"
-      ? <StrategyMethodology key={selected.id} strategy={selected}/>
+      ? <StrategyMethodology key={selected.id} strategy={selected} technicalReady={technicalReady}/>
       : <>
           <div className={canShowLive ? "strategy-view-enter" : "strategy-inactive"} hidden={!canShowLive}>{children}</div>
           {!canShowLive && isTechnicalId(selected.id) &&
