@@ -21,7 +21,8 @@ import bridge
 def config(path,lane):
     d=bridge.strict_json(bridge.trusted_file(path).read_text())
     fields={"repository_id","profiles","operation_targets"} if lane=="operations" else {"repository_id","profiles"}
-    if set(d)!=fields or type(d["repository_id"]) is not int or d["repository_id"]<=0:
+    optional={"plans"} if lane=="operations" else set()
+    if not fields<=set(d) or set(d)-fields-optional or type(d["repository_id"]) is not int or d["repository_id"]<=0:
         raise ValueError("Invalid local worker config")
     if not isinstance(d["profiles"],dict) or len(d["profiles"])>16:raise ValueError("Invalid profiles")
     if lane=="operations":
@@ -43,6 +44,7 @@ def config(path,lane):
         if not script.is_relative_to(allowed):raise ValueError("Untrusted worker profile")
         if lane=="collection" and (k not in ("collect-reference","collect-dividend","collect-dividend-full") or script!=allowed/k):
             raise ValueError("Collection worker accepts only fixed collection wrappers")
+    if lane=="operations":validate_plans(d)
     return d
 
 def read_request(path,lane,repository_id):
@@ -68,7 +70,20 @@ def execute_operation(doc,cfg):
         return {"status":"rejected","reason":"not_enabled"}
     spec=cfg["operation_targets"][doc["target"]]
     root=bridge.local_path(spec["root"])
+    if doc["operation"]=="plan_status":return plan_status(doc,cfg)
+    if doc["operation"]=="run_plan":return {"status":"rejected","reason":"plan_not_enabled"}  # needs checkpoint context
     if doc["operation"]=="run_command":return run_command(doc,cfg,root)
+    if doc["operation"]=="verify_directory":
+        try:
+            fd=bridge.open_local(root.joinpath(*bridge.inspect_relative(doc["relative"])),True)
+            try:
+                st=os.fstat(fd)
+                if stat.S_IMODE(st.st_mode)!=bridge.OPERATION_MODES[doc["mode"]]:return {"status":"failed","reason":"mode_mismatch"}
+                return {"status":"completed","verified_steps":1}
+            finally:os.close(fd)
+        except FileNotFoundError:return {"status":"failed","reason":"not_found"}
+        except PermissionError:return {"status":"failed","reason":"permission_denied"}
+        except (ValueError,OSError):return {"status":"failed","reason":"unsafe_path"}
     if doc["operation"]=="repair_directories":
         changed=0
         for index,item in enumerate(doc["directories"]):
@@ -238,6 +253,110 @@ def run_command(doc,cfg,root):
         time.sleep(min(2**(n-1),4))
     return {**result,"attempts":n,"elapsed_seconds":round(time.monotonic()-started,3)}
 
+def plan_step(target,step):
+    return {**step,"schema":bridge.SCHEMA,"task":"operate","target":target}
+
+def validate_plans(cfg):
+    plans=cfg.get("plans",{})
+    if not isinstance(plans,dict) or len(plans)>16:raise ValueError("Invalid local plans")
+    aliases={name:target for target,spec in cfg["operation_targets"].items() for name in spec.get("plans",[])}
+    if len(aliases)!=sum(len(spec.get("plans",[])) for spec in cfg["operation_targets"].values()) or set(aliases)!=set(plans):
+        raise ValueError("Plan aliases must be unique and registered")
+    for name,p in plans.items():
+        if not isinstance(p,dict) or not {"target","steps"}<=set(p) or set(p)-{"target","steps","interval_seconds"} or p["target"]!=aliases[name]:
+            raise ValueError("Invalid plan configuration")
+        steps=p["steps"]
+        if not isinstance(steps,list) or not 1<=len(steps)<=8:raise ValueError("Invalid plan length")
+        periodic="interval_seconds" in p
+        if periodic and (type(p["interval_seconds"]) is not int or not 900<=p["interval_seconds"]<=86400):
+            raise ValueError("Invalid maintenance interval")
+        budget=0
+        for step in steps:
+            if not isinstance(step,dict) or set(step)&{"schema","task","target"} or step.get("operation") not in (bridge.PERIODIC_PLAN_OPS if periodic else bridge.PLAN_OPS):
+                raise ValueError("Invalid plan step")
+            if not bridge.operation_allowed(plan_step(p["target"],step),cfg):raise ValueError("Plan step not authorized")
+            if step["operation"]=="run_command":
+                spec=cfg["profiles"][step["command"]]
+                budget+=spec["timeout_seconds"]*spec.get("max_attempts",1)+6
+        if budget>300:raise ValueError("Plan command budget exceeds worker allowance")
+
+def plan_digest(plan):
+    return hashlib.sha256(bridge.dump(plan).encode()).hexdigest()
+
+def plan_receipt(name):
+    return bridge.SPOOL/"operations"/"results"/("plan-"+name+".json")
+
+def plan_status(doc,cfg):
+    plan=cfg.get("plans",{}).get(doc["plan"])
+    if plan is None or plan["target"]!=doc["target"]:return {"status":"rejected","reason":"plan_not_enabled"}
+    try:r=bridge.bounded_json(plan_receipt(doc["plan"]))
+    except FileNotFoundError:return {"status":"failed","reason":"plan_not_run"}
+    if r.get("plan_sha256")!=plan_digest(plan) or r.get("plan")!=doc["plan"] or r.get("target")!=doc["target"]:
+        return {"status":"rejected","reason":"plan_changed"}
+    fields=("steps_completed","steps_total","verified_steps","repair_steps","started_unix","finished_unix","next_due_unix","failed_operation","plan_sha256","reason")
+    return {"status":"completed","plan_state":r["status"],**{k:r[k] for k in fields if k in r}}
+
+def execute_plan(doc,cfg,dest,identity,old=None):
+    plan=cfg.get("plans",{}).get(doc["plan"])
+    if not bridge.operation_allowed(doc,cfg) or plan is None or plan["target"]!=doc["target"]:
+        return {"status":"rejected","reason":"plan_not_enabled"}
+    digest=plan_digest(plan)
+    if old and old.get("plan_sha256",digest)!=digest:
+        return {"status":"rejected","reason":"plan_changed"}
+    steps=plan["steps"]
+    completed=0 if old is None else old.get("steps_completed",0)
+    inflight=None if old is None else old.get("step_inflight")
+    verified=0 if old is None else old.get("verified_steps",0)
+    repairs=0 if old is None else old.get("repair_steps",0)
+    started=int(time.time()) if old is None else old.get("started_unix",int(time.time()))
+    if (any(type(x) is not int for x in (completed,verified,repairs,started)) or not 0<=completed<=len(steps) or not 0<=verified<=completed or not 0<=repairs<=completed
+        or (inflight is not None and (type(inflight) is not int or inflight!=completed or completed>=len(steps)))):
+        return {"status":"failed","reason":"invalid_checkpoint"}
+    def evidence():
+        return {"plan_sha256":digest,"steps_completed":completed,"steps_total":len(steps),"verified_steps":verified,"repair_steps":repairs,"started_unix":started}
+    if inflight is not None and steps[inflight]["operation"]=="run_command":
+        return {**evidence(),"status":"interrupted_unknown_do_not_retry","reason":"interrupted_command","failed_operation":"run_command","finished_unix":int(time.time())}
+    # Re-evaluate the plan authorization on every invocation, then persist
+    # each step before execution. No command is replayed after uncertain exit.
+    for index in range(completed,len(steps)):
+        step=plan_step(doc["target"],steps[index])
+        store(dest,{**identity,**evidence(),"status":"running","step_inflight":index})
+        try:result=execute_operation(step,cfg)
+        except Exception:result={"status":"failed","reason":"local_execution_error"}
+        if result["status"]!="completed":
+            return {**evidence(),**{k:result[k] for k in ("status","reason","exit_code") if k in result},"failed_operation":step["operation"],"finished_unix":int(time.time())}
+        if step["operation"]=="verify_directory":verified+=1
+        # Count successfully executed repair steps (not the number of changed paths).
+        if step["operation"] in ("ensure_directory","repair_directories"):repairs+=1
+        completed=index+1
+        store(dest,{**identity,**evidence(),"status":"running","step_inflight":None})
+    return {**evidence(),"status":"completed","finished_unix":int(time.time())}
+
+def run_due_plan(cfg,now=None):
+    now=int(time.time()) if now is None else now
+    due=[]
+    for name,plan in sorted(cfg.get("plans",{}).items()):
+        interval=plan.get("interval_seconds")
+        if interval is None:continue
+        dest=plan_receipt(name)
+        old=bridge.bounded_json(dest) if dest.exists() else None
+        identity={"schema":"ashare-periodic-plan-v1","plan":name,"target":plan["target"]}
+        if old and (any(old.get(k)!=v for k,v in identity.items()) or old.get("plan_sha256")!=plan_digest(plan)):
+            continue  # configuration drift: do not start/replay changed plan
+        if old and old.get("status") not in ("running","completed","failed","timeout","rejected","interrupted_unknown_do_not_retry"):
+            continue
+        if old and old.get("status")!="running" and type(old.get("next_due_unix")) is not int:continue
+        ready=0 if old is None or old["status"]=="running" else old["next_due_unix"]
+        if ready<=now:due.append((ready,name,plan,dest,identity,old))
+    if not due:return False
+    _,name,plan,dest,identity,old=min(due,key=lambda x:(x[0],x[1]))
+    doc={"schema":bridge.SCHEMA,"task":"operate","target":plan["target"],"operation":"run_plan","plan":name}
+    resume=old if old and old["status"]=="running" else None
+    result=execute_plan(doc,cfg,dest,identity,resume)
+    finished=int(time.time())
+    store(dest,{**identity,"plan_sha256":plan_digest(plan),**result,"next_due_unix":finished+plan["interval_seconds"]})
+    return True
+
 def workflow(req,cfg,dest,identity,old=None):
     doc=req["operation_request"]
     steps=doc["steps"]
@@ -309,6 +428,9 @@ def run(lane,cfg,credential=None,executor=execute):
                     if lane=="operations" and req["operation_request"]["operation"]=="workflow":
                         result=workflow(req,cfg,dest,identity,old)
                         store(dest,{**identity,**result})
+                    elif lane=="operations" and req["operation_request"]["operation"]=="run_plan":
+                        result=execute_plan(req["operation_request"],cfg,dest,identity,old)
+                        store(dest,{**identity,**result})
                     else:store(dest,{**identity,"status":"interrupted_unknown_do_not_retry"})
                     return
                 if old["status"] not in ("completed","failed","timeout","rejected","interrupted_unknown_do_not_retry"):
@@ -317,11 +439,13 @@ def run(lane,cfg,credential=None,executor=execute):
             store(dest,{**identity,"status":"running"})
             try:
                 if lane=="operations" and req["operation_request"]["operation"]=="workflow":result=workflow(req,cfg,dest,identity)
+                elif lane=="operations" and req["operation_request"]["operation"]=="run_plan":result=execute_plan(req["operation_request"],cfg,dest,identity)
                 elif lane=="operations":result=execute_operation(req["operation_request"],cfg)
                 else:result=executor(req["profile"],cfg["profiles"].get(req["profile"]),lane,credential)
             except Exception:result={"status":"failed"}
             store(dest,{**identity,**result})
             return
+        if lane=="operations":run_due_plan(cfg)
 
 def main():
     p=argparse.ArgumentParser()
