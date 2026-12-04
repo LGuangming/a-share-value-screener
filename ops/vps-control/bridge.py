@@ -37,7 +37,7 @@ PROFILE_LANES={"research","collection"}
 LANES=PROFILE_LANES|{"operations"}
 SPOOL=Path("/var/lib/ashare-control-spool")
 READ_TASKS={"inspect","capabilities","data_inventory","backtest_status","task_status","task_logs","docker_status","deployment_status","maintenance_status"}
-REPORT_KINDS={"preflight","signals","portfolio","walk","progress","containers","deployment","maintenance","runtime","security_audit","reference_capture","dividend_capture","h1_reconcile"}
+REPORT_KINDS={"preflight","signals","portfolio","walk","progress","containers","deployment","maintenance","runtime","security_audit","reference_capture","dividend_capture","h1_reconcile","fin24_status"}
 INVENTORY_KINDS={"market","security","dividend","reference"}
 MAX_REPORT_BYTES=4*1024*1024
 MAX_ENTRIES=20000
@@ -538,6 +538,25 @@ def clean_report(kind,doc):
             if k in ("web","worker","postgres","redis","backtest") and v in ("running","exited","created","restarting","paused","dead","not_found","unknown"):
                 out["containers"][k]=v
         out.update(numeric(doc,("captured_unix",)))
+    elif kind=="fin24_status":
+        if doc.get("status")!="LOCAL_FIN24_STATUS_V1":raise ValueError("Unexpected FIN24 status")
+        if doc.get("state") not in ("observed","unavailable"):raise ValueError("Invalid FIN24 state")
+        out["state"]=doc["state"]
+        for k in ("timer_active","review_block","apply_requested"):
+            if type(doc.get(k)) is bool:out[k]=doc[k]
+        for k in ("active_day","scan_day","active_asof"):
+            v=doc.get(k)
+            if isinstance(v,str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}",v):
+                if datetime.fromisoformat(v).date().isoformat()==v:out[k]=v
+        v=doc.get("snapshot_id")
+        if isinstance(v,str) and re.fullmatch(r"[a-f0-9]{64}",v):out["snapshot_id"]=v
+        for k,allowed in {
+            "last_status":("ALREADY_CURRENT","APPLIED","REHEARSAL_ROLLED_BACK","FINANCIAL_REVIEW_REQUIRED","unknown"),
+            "service_state":("inactive","active","activating","deactivating","failed","unknown"),
+            "service_result":("success","exit-code","timeout","signal","resources","unknown"),
+        }.items():
+            if doc.get(k) in allowed:out[k]=doc[k]
+        out.update(numeric(doc,("captured_unix","last_result_unix","service_exit_code")))
     elif kind=="deployment":
         if doc.get("status")!="LOCAL_DEPLOYMENT_SNAPSHOT_V1":raise ValueError("Unexpected deployment snapshot")
         if doc.get("state") not in ("unknown","healthy","unhealthy","pending"):raise ValueError("Invalid deployment state")
@@ -580,7 +599,7 @@ def diagnostics(doc,cfg,state):
     spec=cfg.get("reports",{}).get(doc["report"])
     allowed={"backtest_status":{"preflight","signals","portfolio","walk","h1_reconcile"},"task_logs":{"progress"},
              "docker_status":{"containers"},"deployment_status":{"deployment"},
-             "maintenance_status":{"maintenance","runtime","security_audit","reference_capture","dividend_capture"}}[task]
+             "maintenance_status":{"maintenance","runtime","security_audit","reference_capture","dividend_capture","fin24_status"}}[task]
     if not spec or spec["kind"] not in allowed:return {"status":"rejected","reason":"report_not_locally_enabled"}
     try:
         snapshot=clean_report(spec["kind"],bounded_json(spec["file"]))
