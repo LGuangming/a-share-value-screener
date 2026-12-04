@@ -30,8 +30,9 @@ PROFILE=re.compile(r"[a-z][a-z0-9_-]{0,39}\Z")
 REPO=re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 MAX_RESPONSE=2_000_000
 TTL=900
-VERSION=6  # BR04-A1 opt-in bounded remote diagnostics; wire protocol remains v1
-LANES={"research","collection"}
+VERSION=7  # BR04-A2 opt-in typed operations queue; wire protocol remains v1
+PROFILE_LANES={"research","collection"}
+LANES=PROFILE_LANES|{"operations"}
 SPOOL=Path("/var/lib/ashare-control-spool")
 READ_TASKS={"inspect","capabilities","data_inventory","backtest_status","task_status","task_logs","docker_status","deployment_status","maintenance_status"}
 REPORT_KINDS={"preflight","signals","portfolio","walk","progress","containers","deployment","maintenance","runtime","security_audit","reference_capture","dividend_capture","h1_reconcile"}
@@ -65,7 +66,7 @@ def trusted_file(path, executable=False):
 def config(path):
     doc=strict_json(trusted_file(path).read_text())
     required={"repository","repository_id","actor_ids","profiles"}
-    if not required<=set(doc) or set(doc)-required-{"inventory","reports","async_profiles","inspect_targets"}:
+    if not required<=set(doc) or set(doc)-required-{"inventory","reports","async_profiles","inspect_targets","operation_targets"}:
         raise ValueError("Invalid config fields")
     if (not REPO.fullmatch(doc["repository"]) or type(doc["repository_id"]) is not int or doc["repository_id"]<=0
         or not isinstance(doc["actor_ids"],list) or not doc["actor_ids"]
@@ -79,7 +80,7 @@ def config(path):
         if not script.is_relative_to(Path("/opt/ashare-control/profiles")):
             raise ValueError("Profile outside trusted directory")
     async_profiles=doc.get("async_profiles",{})
-    if not isinstance(async_profiles,dict) or len(async_profiles)>16 or any(not PROFILE.fullmatch(k) or v not in LANES or k in doc["profiles"] for k,v in async_profiles.items()):
+    if not isinstance(async_profiles,dict) or len(async_profiles)>16 or any(not PROFILE.fullmatch(k) or v not in PROFILE_LANES or k in doc["profiles"] for k,v in async_profiles.items()):
         raise ValueError("Invalid asynchronous profile mapping")
     for name,root in doc.get("inventory",{}).items():
         if name not in INVENTORY_KINDS:raise ValueError("Invalid inventory alias")
@@ -90,6 +91,7 @@ def config(path):
         local_path(spec["file"])
     if len(doc.get("reports",{}))>32:raise ValueError("Too many report aliases")
     validate_inspect_targets(doc.get("inspect_targets",{}))
+    validate_operation_targets(doc.get("operation_targets",{}))
     return doc
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -142,6 +144,8 @@ def parse_request(issue,actors,now):
         elif doc.get("task") in ("capabilities","data_inventory","task_status") and set(doc)=={"schema","task"}:pass
         elif doc.get("task") in ("backtest_status","task_logs","docker_status","deployment_status","maintenance_status") and set(doc)=={"schema","task","report"}:
             if not isinstance(doc["report"],str) or not PROFILE.fullmatch(doc["report"]):return None
+        elif doc.get("task")=="operate":
+            validate_operation(doc)
         elif doc.get("task")=="inspect" and set(doc)=={"schema","task","target","operation","relative"}:
             if not isinstance(doc["target"],str) or not PROFILE.fullmatch(doc["target"]):return None
             if doc["operation"] not in ("stat","list","log_summary"):return None
@@ -282,6 +286,42 @@ def inspect_request(doc,cfg):
     except FileNotFoundError:return {"status":"unavailable","reason":"not_found"}
     except PermissionError:return {"status":"unavailable","reason":"permission_denied"}
     except (OSError,ValueError):return {"status":"unavailable","reason":"unsafe_or_unreadable_path"}
+
+OPERATION_NAMES={"mkdir","ensure_directory_mode"}
+OPERATION_ROOT=Path("/var/lib/ashare-research-work")
+OPERATION_MODES={"0700":0o700,"0750":0o750}
+
+def validate_operation(doc):
+    if not isinstance(doc,dict) or set(doc)!={"schema","task","target","operation","relative","mode"}:
+        raise ValueError("Invalid operation request fields")
+    if doc["schema"]!=SCHEMA or doc["task"]!="operate":
+        raise ValueError("Invalid operation protocol")
+    if not isinstance(doc["target"],str) or not PROFILE.fullmatch(doc["target"]):
+        raise ValueError("Invalid target")
+    if not isinstance(doc["operation"],str) or doc["operation"] not in OPERATION_NAMES:
+        raise ValueError("Invalid operation")
+    if not inspect_relative(doc["relative"]):
+        raise ValueError("Operation must not change target root")
+    if not isinstance(doc["mode"],str) or doc["mode"] not in OPERATION_MODES:
+        raise ValueError("Invalid mode")
+
+def validate_operation_targets(targets):
+    if not isinstance(targets,dict) or len(targets)>16:
+        raise ValueError("Invalid operation targets")
+    for alias,spec in targets.items():
+        if not isinstance(alias,str) or not PROFILE.fullmatch(alias) or not isinstance(spec,dict) or set(spec)!={"root","operations"}:
+            raise ValueError("Invalid operation target")
+        root=local_path(spec["root"])
+        if root==OPERATION_ROOT or not root.is_relative_to(OPERATION_ROOT):
+            raise ValueError("Operation requires explicit research subtree")
+        ops=spec["operations"]
+        if not isinstance(ops,list) or not ops or any(not isinstance(x,str) or x not in OPERATION_NAMES for x in ops) or len(set(ops))!=len(ops):
+            raise ValueError("Invalid target operations")
+
+def operation_allowed(doc,cfg):
+    validate_operation(doc)
+    spec=cfg.get("operation_targets",{}).get(doc["target"])
+    return bool(spec and doc["operation"] in spec["operations"])
 
 def bounded_json(path):
     fd=open_local(path)
@@ -431,7 +471,7 @@ def diagnostics(doc,cfg,state):
     task=doc["task"]
     if task=="inspect":return inspect_request(doc,cfg)
     if task=="capabilities":
-        return {**({"inspect_targets":{k:v["operations"] for k,v in cfg["inspect_targets"].items()}} if cfg.get("inspect_targets") else {}),"status":"completed","bridge_version":VERSION,"inventory":sorted(cfg.get("inventory",{})),
+        return {**({"operation_targets":{k:v["operations"] for k,v in cfg["operation_targets"].items()}} if cfg.get("operation_targets") else {}),**({"inspect_targets":{k:v["operations"] for k,v in cfg["inspect_targets"].items()}} if cfg.get("inspect_targets") else {}),"status":"completed","bridge_version":VERSION,"inventory":sorted(cfg.get("inventory",{})),
                 "reports":{k:v["kind"] for k,v in cfg.get("reports",{}).items()},
                 "profiles":sorted(cfg["profiles"]),"async_profiles":cfg.get("async_profiles",{}),"async_execution":bool(cfg.get("async_profiles")),"raw_logs":False,"remote_shell":False}
     if task=="data_inventory":
@@ -506,6 +546,7 @@ def publish_queue(old):
     path=spool_path(old["lane"],"requests",old["issue_id"])
     doc={"schema":"ashare-local-job-v1","repository_id":old["repository_id"],"issue_id":old["issue_id"],
          "profile":old["profile"],"request_sha256":old["request_sha256"],"lane":old["lane"]}
+    if old["lane"]=="operations":doc["operation_request"]=old["operation_request"]
     if path.exists():
         if bounded_json(path)!=doc:raise ValueError("Queue identity changed")
         return
@@ -526,12 +567,20 @@ def queue_result(old):
     except FileNotFoundError:return None
     for k in ("repository_id","issue_id","profile","request_sha256","lane"):
         if doc.get(k)!=old[k]:raise ValueError("Worker result identity mismatch")
+    if old["lane"]=="operations" and doc.get("operation_request")!=old["operation_request"]:raise ValueError("Operation receipt mismatch")
     if doc.get("schema")!="ashare-local-result-v1":raise ValueError("Worker result schema mismatch")
     state=doc.get("status")
     if state not in ("running","completed","failed","timeout","rejected","interrupted_unknown_do_not_retry"):
         raise ValueError("Invalid worker status")
     # Never transfer arbitrary worker output, errors, metadata, paths or secrets.
     result={"status":state,"profile":old["profile"],**numeric(doc,("exit_code","elapsed_seconds"))}
+    if old["lane"]=="operations":
+        reason=doc.get("reason")
+        if reason in ("not_enabled","not_found","permission_denied","unsafe_path","mode_mismatch","not_owner","already_exists","local_execution_error"):result["reason"]=reason
+        if state=="completed" and doc.get("changed") in (True,False) and type(doc.get("changed")) is bool:
+            result["changed"]=doc["changed"]
+        result["operation"]=old["operation_request"]["operation"]
+        result["target"]=old["operation_request"]["target"]
     if state=="running":return result
     return result
 
@@ -571,11 +620,18 @@ def run(cfg,gh,state,now,executor=execute):
             if active and doc["task"]=="run_profile":
                 lane=cfg.get("async_profiles",{}).get(doc["profile"])
                 if lane is None or lane in active:continue
+            if doc["task"]=="operate" and "operations" in active:continue
             # Fetch current issue and require exact request match before execution.
             latest=gh.call(f"/issues/{n}")
             if parse_request(latest,set(cfg["actor_ids"]),now)!=req:continue
             old={"repository_id":cfg["repository_id"],"issue_number":n,"issue_id":iid,
                  "request_sha256":h,"delivery":"running","result":None}
+            if doc["task"]=="operate":
+                if not operation_allowed(doc,cfg):
+                    old.update(delivery="pending",result={"status":"rejected","reason":"not_enabled"})
+                    save(p,old);deliver(gh,p,old);return
+                old.update(delivery="queued",profile="typed-operation",lane="operations",operation_request=doc)
+                save(p,old);publish_queue(old);return
             if doc["task"]=="run_profile" and doc["profile"] in cfg.get("async_profiles",{}):
                 old.update(delivery="queued",profile=doc["profile"],lane=cfg["async_profiles"][doc["profile"]])
                 save(p,old)
