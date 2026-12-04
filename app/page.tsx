@@ -33,7 +33,10 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const rows = scan.rows;
   const shadow = snapshot&&!scan.error?await shadowScreen(snapshot.trade_date):{state:"disabled" as const};
   const groups: SummaryGroup[] = await Promise.all(strategies.map(async (strategy): Promise<SummaryGroup> => {
-    if(isTechnicalId(strategy.id))return technicalSummaryGroup(strategy.id,strategy.name,technical?.state==="ready"?technical.snapshot:null,snapshot?.trade_date??null);
+    if(isTechnicalId(strategy.id)){
+      if(!snapshot||technical?.state==="stale")return {id:strategy.id,name:strategy.name,state:error?"error":"unpublished",rows:[]};
+      return technicalSummaryGroup(strategy.id,strategy.name,technical?.state==="ready"?technical.snapshot:null,snapshot.trade_date);
+    }
     if(strategy.status !== "live") return {id:strategy.id,name:strategy.name,state:"unpublished",rows:[]};
     if(!snapshot) return {id:strategy.id,name:strategy.name,state:error?"error":"unpublished",rows:[]};
     const result = strategy.id === "netnet_v1" ? scan : await screeningRowsStatus(snapshot.trade_date,strategy.id);
