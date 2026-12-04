@@ -19,3 +19,4 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_bt05*.py' -v
         working-directory: backend
       - run: python -m py_compile backend/value_screener/bt05_delistings.py backend/value_screener/bt05_portfolio.py backend/value_screener/bt05_research.py
+      - run: python -m py_compile ops/vps-control/run-bt05-i4-v1.py
