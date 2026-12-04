@@ -26,3 +26,13 @@ export function filterStrategyResults(groups:SummaryGroup[],selected:string[],mo
   const rows=complete&&threshold>0&&threshold<=ready.length?combineStrategyResults(groups,selected).filter(r=>r.hits.length>=threshold):[];
   return {rows,complete,threshold};
 }
+
+/** Only merge independently validated same-session research rows. Missing capitalization stays null. */
+export function technicalSummaryGroup(id:import("./technical-screen").TechnicalId,name:string,
+  snapshot:import("./technical-screen").TechnicalSnapshot|null,day:string|null):SummaryGroup {
+  if(!snapshot)return {id,name,state:"error",rows:[]};
+  if(snapshot.trade_date!==day)return {id,name,state:"unpublished",rows:[]};
+  return {id,name,state:"ready",rows:snapshot.strategies[id].map(r=>({
+    ts_code:r.ts_code,name:r.name,industry:r.industry,price:r.price,market_cap_yuan:null,is_candidate:true
+  }))};
+}
