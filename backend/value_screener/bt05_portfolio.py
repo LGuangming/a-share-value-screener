@@ -9,6 +9,7 @@ from dataclasses import dataclass, asdict
 from datetime import date
 from math import floor,isfinite,isclose,sqrt
 from .bt05_actions import Actions
+from .bt05_delistings import Delistings
 from .backtest_engine import Bar, BacktestConfig, Position, Trade, EquityPoint, _tradable
 
 @dataclass(frozen=True)
@@ -53,9 +54,11 @@ class Portfolio:
     """Only live positions, pending exits, prior candidates and online statistics
     are retained. Daily results are emitted to the caller, not accumulated here.
     """
-    def __init__(self,cfg:BacktestConfig,fees:FeeSchedule,actions:Actions|None=None):
+    def __init__(self,cfg:BacktestConfig,fees:FeeSchedule,actions:Actions|None=None,delistings:Delistings|None=None):
         self.cfg=cfg;self.fees=fees;self.actions=actions or Actions()
         self.receivables=[];self.dividend_credit={};self.dividends_recognized=0.;self.dividends_paid=0.;self.action_count=0
+        self.delistings=delistings or Delistings()
+        self.delisting_count=0;self.delisting_pnl=0.;self.delisting_wins=0;self.delisting_profit=0.;self.delisting_loss=0.
         self.cash=cfg.initial_cash;self.holdings={};self.marks={};self.factors={}
         self.pending=set();self.previous=None;self.candidates=[];self.index=-1
         # Economic shares are recognized at ex-date. This whole-position
@@ -113,6 +116,24 @@ class Portfolio:
             action_records.append({"type":"ENTITLEMENT","code":code,"day":day.isoformat(),
                 "old_shares":old,"new_shares":new,"net_cash_receivable":dividend,"source_ref":event.source_ref,
                 "shares_tradable_on":(event.shares_tradable_on or day).isoformat()})
+        # Zero recovery is a stress assumption, not an exchange sale or a
+        # claim that the legal shares cease to exist. Retain a noncash record.
+        for code,pos in list(self.holdings.items()):
+            if not self.delistings.ended(code,day):continue
+            e=self.delistings.events[code]
+            if day!=e.effective or code in bars:
+                raise ValueError("Delisting evidence conflicts with holdings or market bar")
+            dividend=self.dividend_credit.pop(code,0.)
+            pnl=dividend-pos.entry_price*pos.size-pos.buy_commission
+            self.delisting_count+=1;self.delisting_pnl+=pnl
+            self.delisting_wins+=pnl>0
+            self.delisting_profit+=max(0.,pnl);self.delisting_loss+=max(0.,-pnl)
+            action_records.append({"type":"DELISTING_ZERO_RECOVERY_STRESS","code":code,"day":day.isoformat(),
+                "shares":pos.size,"entry_day":pos.entry_day.isoformat(),"held_sessions":idx-pos.entry_index,
+                "cost_including_fee":pos.entry_price*pos.size+pos.buy_commission,
+                "net_dividend_entitlement":dividend,"net_pnl":pnl,"recovery_assumption":0.,"source_ref":e.source_ref})
+            del self.holdings[code];self.marks.pop(code);self.factors.pop(code)
+            self.pending.discard(code);self.share_locks.pop(code,None)
         for code,pos in list(self.holdings.items()):
             if idx-pos.entry_index<cfg.holding_sessions and code not in self.pending:continue
             if code in self.share_locks:
@@ -139,7 +160,7 @@ class Portfolio:
             for code in self.candidates:
                 if code in self.holdings or len(self.holdings)>=cfg.max_positions:continue
                 b=bars.get(code);f=factors.get(code)
-                if code in self.actions.blocked.get(day,set()) or code not in eligible or not _tradable(b,cfg,"buy") or f is None or not isfinite(f) or f<=0:
+                if self.delistings.ended(code,day) or code in self.actions.blocked.get(day,set()) or code not in eligible or not _tradable(b,cfg,"buy") or f is None or not isfinite(f) or f<=0:
                     self.blocked_buys+=1;continue
                 price=b.open*(1+fees.slippage_rate)
                 if b.up_limit is not None:price=min(price,b.up_limit)
@@ -188,13 +209,16 @@ class Portfolio:
                 "marks":self.marks,"factors":self.factors,"pending":sorted(self.pending),
                 "share_locks":{k:v.isoformat() for k,v in self.share_locks.items()},
                 "delayed_exit_attempts":self.delayed_exit_attempts,
+                **{k:getattr(self,k) for k in ("delisting_count","delisting_pnl","delisting_wins","delisting_profit","delisting_loss")},
                 "previous":self.previous.isoformat() if self.previous else None,"candidates":self.candidates,
                 **{k:getattr(self,k) for k in ("index","peak","worst","last_equity","closed","wins","profit","loss","stale",
                    "total_fees","turnover","ret_sum","ret_sq","blocked_buys","blocked_sells")}}
 
     @classmethod
-    def restore(cls,cfg,fees,state,actions=None):
-        obj=cls(cfg,fees,actions)
+    def restore(cls,cfg,fees,state,actions=None,delistings=None):
+        obj=cls(cfg,fees,actions,delistings)
+        for k in ('delisting_count','delisting_pnl','delisting_wins','delisting_profit','delisting_loss'):
+            setattr(obj,k,state.get(k,0))
         obj.receivables=list(state['receivables']);obj.dividend_credit=dict(state['dividend_credit'])
         for k in ('dividends_recognized','dividends_paid','action_count'):setattr(obj,k,state[k])
         for k in ("cash","index","peak","worst","last_equity","closed","wins","profit","loss","stale",
@@ -218,6 +242,10 @@ class Portfolio:
         variance=max(0.,(self.ret_sq-self.ret_sum*self.ret_sum/n)/(n-1)) if n>1 else 0.
         return {"total_return":r-1,"annualized_return":r**(252/n)-1 if n and r>0 else None,
                 "max_drawdown":self.worst,"closed_trades":self.closed,
+                "delisting_settlements":self.delisting_count,"delisting_net_pnl":self.delisting_pnl,
+                "economic_exits":self.closed+self.delisting_count,
+                "economic_win_rate":(self.wins+self.delisting_wins)/(self.closed+self.delisting_count) if self.closed+self.delisting_count else None,
+                "economic_profit_factor":(self.profit+self.delisting_profit)/(self.loss+self.delisting_loss) if self.loss+self.delisting_loss else None,
                 "win_rate":self.wins/self.closed if self.closed else None,
                 "profit_factor":self.profit/self.loss if self.loss else None,
                 "sharpe_zero_rf":sqrt(252)*self.ret_sum/n/sqrt(variance) if n>1 and variance>0 else None,
