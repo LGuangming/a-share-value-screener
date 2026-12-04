@@ -4,19 +4,21 @@ import { strategies, strategyStatusLabel, requirementLabels } from "@/lib/strate
 
 import {latestSnapshot,screeningRowsStatus} from "@/lib/data";
 import {technicalPublication} from "@/lib/technical-publication";
+import {qualityPublication} from "@/lib/quality-publication";
 import {isTechnicalId} from "@/lib/technical-screen";
 export const dynamic="force-dynamic";
 export const metadata = {title:"策略中心"};
 
 export default async function StrategiesPage() {
-  const [{snapshot},technical]=await Promise.all([latestSnapshot(),technicalPublication()]);
+  const [{snapshot},technical,quality]=await Promise.all([latestSnapshot(),technicalPublication(),qualityPublication()]);
   const counts=new Map<string,number>();
   if(snapshot)await Promise.all(strategies.filter(s=>s.status==="live").map(async s=>{const r=await screeningRowsStatus(snapshot.trade_date,s.id);if(!r.error&&(s.id==="netnet_v1"||r.rows.length))counts.set(s.id,r.rows.filter(x=>x.is_candidate).length);}));
   if(technical.state==="ready" && snapshot?.trade_date===technical.snapshot.trade_date){
     for(const s of strategies)if(isTechnicalId(s.id))counts.set(s.id,technical.snapshot.strategies[s.id].length);
   }
+  if(quality.state==="ready"&&quality.snapshot.trade_date===snapshot?.trade_date)counts.set("quality_momentum_v0",quality.snapshot.rows.length);
   const enabled = counts.size;
-  const research = strategies.filter(x => (x.status === "live" || isTechnicalId(x.id)) && !counts.has(x.id)).length;
+  const research = strategies.filter(x => (x.status === "live" || isTechnicalId(x.id) || x.id==="quality_momentum_v0") && !counts.has(x.id)).length;
   const planned = strategies.filter(x=>x.status==="planned").length;
   return <main className="page-container">
     <div className="page-top"><div>
@@ -45,7 +47,7 @@ export default async function StrategiesPage() {
             <td>{s.family}</td>
             <td className="strategy-description">{s.description}</td>
             <td className="strategy-description">{s.requirements.map(req=>requirementLabels[req] ?? req).join("、")}</td>
-            <td><span className={`strategy-state strategy-state-${counts.has(s.id)?"live":s.status}`}>{isTechnicalId(s.id)?counts.has(s.id)?"每日筛选运行中":"每日筛选待更新":s.status==="live"&&!counts.has(s.id)?"每日筛选待更新":strategyStatusLabel[s.status]}</span></td>
+            <td><span className={`strategy-state strategy-state-${counts.has(s.id)?"live":s.status}`}>{(isTechnicalId(s.id)||s.id==="quality_momentum_v0")?counts.has(s.id)?"每日筛选运行中":"每日筛选待更新":s.status==="live"&&!counts.has(s.id)?"每日筛选待更新":strategyStatusLabel[s.status]}</span></td>
             <td>{counts.get(s.id)??"—"}{counts.has(s.id)&&snapshot&&<div className="stock-meta">{snapshot.trade_date}</div>}</td><td>{s.id==="oversold_reversion_v0"?"5–20交易日（拟）":"—"}</td><td>—</td><td>—</td>
             <td><Link className="inline-link" href={`/backtest?strategy=${encodeURIComponent(s.id)}`}>查看回测</Link></td>
             <td><Link className="inline-link" href={`/strategies/${encodeURIComponent(s.id)}`} aria-label={`查看${s.name}详情`}>查看 <ArrowUpRight size={14}/></Link></td>
