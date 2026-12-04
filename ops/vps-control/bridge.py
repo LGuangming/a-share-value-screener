@@ -30,7 +30,9 @@ PROFILE=re.compile(r"[a-z][a-z0-9_-]{0,39}\Z")
 REPO=re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 MAX_RESPONSE=2_000_000
 TTL=900
-VERSION=10  # BR04: locally approved plans, periodic maintenance and verified recovery
+PIPELINE_CHILD_BASE=10**30
+PIPELINE_MAX_STEPS=8
+VERSION=11  # BR04: durable cross-lane profile pipelines
 PROFILE_LANES={"research","collection"}
 LANES=PROFILE_LANES|{"operations"}
 SPOOL=Path("/var/lib/ashare-control-spool")
@@ -66,7 +68,7 @@ def trusted_file(path, executable=False):
 def config(path):
     doc=strict_json(trusted_file(path).read_text())
     required={"repository","repository_id","actor_ids","profiles"}
-    if not required<=set(doc) or set(doc)-required-{"inventory","reports","async_profiles","inspect_targets","operation_targets"}:
+    if not required<=set(doc) or set(doc)-required-{"inventory","reports","async_profiles","inspect_targets","operation_targets","pipelines"}:
         raise ValueError("Invalid config fields")
     if (not REPO.fullmatch(doc["repository"]) or type(doc["repository_id"]) is not int or doc["repository_id"]<=0
         or not isinstance(doc["actor_ids"],list) or not doc["actor_ids"]
@@ -92,7 +94,27 @@ def config(path):
     if len(doc.get("reports",{}))>32:raise ValueError("Too many report aliases")
     validate_inspect_targets(doc.get("inspect_targets",{}))
     validate_operation_targets(doc.get("operation_targets",{}))
+    validate_pipelines(doc)
     return doc
+
+def validate_pipelines(cfg):
+    plans=cfg.get("pipelines",{})
+    if not isinstance(plans,dict) or len(plans)>8:raise ValueError("Invalid pipeline config")
+    for name,steps in plans.items():
+        if not isinstance(name,str) or not PROFILE.fullmatch(name) or not isinstance(steps,list) or not 1<=len(steps)<=PIPELINE_MAX_STEPS:
+            raise ValueError("Invalid pipeline definition")
+        if any(not isinstance(p,str) or p not in cfg.get("async_profiles",{}) for p in steps):
+            raise ValueError("Pipeline requires locally approved asynchronous profiles")
+        if len(set(steps))!=len(steps):raise ValueError("Duplicate pipeline profile")
+
+def pipeline_spec(cfg,name):
+    steps=cfg.get("pipelines",{}).get(name)
+    if steps is None:return None
+    validate_pipelines(cfg)
+    return [{"profile":p,"lane":cfg["async_profiles"][p]} for p in steps]
+
+def pipeline_digest(spec):
+    return hashlib.sha256(dump(spec).encode()).hexdigest()
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
@@ -131,7 +153,7 @@ def parse_request(issue,actors,now):
         or issue.get("user",{}).get("id") not in actors or issue.get("user",{}).get("type")!="User"):
         return None
     n=issue.get("number");iid=issue.get("id")
-    if type(n) is not int or n<=0 or type(iid) is not int or iid<=0:return None
+    if type(n) is not int or n<=0 or type(iid) is not int or not 0<iid<PIPELINE_CHILD_BASE:return None
     try:
         created=datetime.fromisoformat(issue["created_at"].replace("Z","+00:00"))
         age=(now-created).total_seconds()
@@ -151,6 +173,8 @@ def parse_request(issue,actors,now):
             if doc["operation"] not in ("stat","list","log_summary"):return None
             inspect_relative(doc["relative"])
             if doc["operation"]=="log_summary" and not doc["relative"]:return None
+        elif doc.get("task")=="run_pipeline" and set(doc)=={"schema","task","pipeline"}:
+            if not isinstance(doc["pipeline"],str) or not PROFILE.fullmatch(doc["pipeline"]):return None
         elif doc.get("task")=="run_profile" and set(doc)=={"schema","task","profile"}:
             if not isinstance(doc["profile"],str) or not PROFILE.fullmatch(doc["profile"]):return None
         else:return None
@@ -527,7 +551,7 @@ def diagnostics(doc,cfg,state):
     task=doc["task"]
     if task=="inspect":return inspect_request(doc,cfg)
     if task=="capabilities":
-        return {**({"plan_targets":{k:v["plans"] for k,v in cfg.get("operation_targets",{}).items() if v.get("plans")}}),**({"operation_targets":{k:v["operations"] for k,v in cfg["operation_targets"].items()}} if cfg.get("operation_targets") else {}),**({"inspect_targets":{k:v["operations"] for k,v in cfg["inspect_targets"].items()}} if cfg.get("inspect_targets") else {}),"status":"completed","bridge_version":VERSION,"inventory":sorted(cfg.get("inventory",{})),
+        return {**({"pipelines":sorted(cfg["pipelines"])} if cfg.get("pipelines") else {}),**({"plan_targets":{k:v["plans"] for k,v in cfg.get("operation_targets",{}).items() if v.get("plans")}}),**({"operation_targets":{k:v["operations"] for k,v in cfg["operation_targets"].items()}} if cfg.get("operation_targets") else {}),**({"inspect_targets":{k:v["operations"] for k,v in cfg["inspect_targets"].items()}} if cfg.get("inspect_targets") else {}),"status":"completed","bridge_version":VERSION,"inventory":sorted(cfg.get("inventory",{})),
                 "reports":{k:v["kind"] for k,v in cfg.get("reports",{}).items()},
                 "profiles":sorted(cfg["profiles"]),"async_profiles":cfg.get("async_profiles",{}),"async_execution":bool(cfg.get("async_profiles")),"raw_logs":False,"remote_shell":False}
     if task=="data_inventory":
@@ -548,6 +572,7 @@ def diagnostics(doc,cfg,state):
             if item.get("delivery")=="running":continue
             if item.get("delivery")=="queued":
                 value=queue_status(item)
+            if item.get("delivery")=="pipeline":value="running"
             if value not in ("completed","failed","timeout","rejected","unavailable","interrupted_unknown_do_not_retry","queued","running"):value="unknown"
             result.append({"issue_number":item["issue_number"],"status":value,
                            **numeric(previous,("exit_code","elapsed_seconds"))})
@@ -680,6 +705,47 @@ def queue_status(old):
         return result["status"] if result else "queued"
     except (OSError,ValueError,TypeError,KeyError):return "unknown"
 
+def pipeline_child(old,index,step):
+    # Reserved numeric namespace, never accepted as a real remote issue ID.
+    iid=PIPELINE_CHILD_BASE+old["issue_id"]*16+index
+    identity={"parent_issue_id":old["issue_id"],"pipeline_sha256":old["pipeline_sha256"],"index":index,**step}
+    return {"repository_id":old["repository_id"],"issue_id":iid,"profile":step["profile"],"lane":step["lane"],"request_sha256":hashlib.sha256(dump(identity).encode()).hexdigest()}
+
+def pipeline_finish(path,old,status,reason=None):
+    result={"status":status,"pipeline":old["pipeline"],"pipeline_sha256":old["pipeline_sha256"],"steps_completed":old["pipeline_index"],"steps_total":len(old["pipeline_steps"]),"stages":old["pipeline_history"]}
+    if reason:result["reason"]=reason
+    old.update(delivery="pending",result=result);save(path,old)
+
+def advance_pipeline(path,old,cfg):
+    # The parent checkpoint is committed before publishing any child. Re-poll
+    # the same child identity after a crash; never create a replacement job.
+    spec=old["pipeline_steps"];idx=old["pipeline_index"];history=old["pipeline_history"]
+    if pipeline_digest(spec)!=old["pipeline_sha256"] or type(idx) is not int or not 0<=idx<=len(spec) or len(history)!=idx:
+        raise ValueError("Invalid pipeline checkpoint")
+    current=pipeline_spec(cfg,old["pipeline"])
+    if current!=spec:
+        # Do not dispatch another step after authorization changes. An already
+        # dispatched child may finish independently; do not cancel or replay it.
+        pipeline_finish(path,old,"rejected","pipeline_changed");return True
+    if idx==len(spec):
+        pipeline_finish(path,old,"completed");return True
+    child=pipeline_child(old,idx,spec[idx])
+    if old.get("pipeline_child") is None:
+        old["pipeline_child"]=child;save(path,old)
+        publish_queue(child);return True
+    if old["pipeline_child"]!=child:raise ValueError("Pipeline child identity changed")
+    publish_queue(child)
+    result=queue_result(child)
+    if result is None or result["status"]=="running":return False
+    stage={"profile":child["profile"],"lane":child["lane"],"status":result["status"],**numeric(result,("exit_code","elapsed_seconds"))}
+    if result["status"]!="completed":
+        old["pipeline_history"]=history+[stage]
+        pipeline_finish(path,old,result["status"],"pipeline_stage_failed");return True
+    old.update(pipeline_index=idx+1,pipeline_history=history+[stage],pipeline_child=None)
+    save(path,old)
+    if idx+1==len(spec):pipeline_finish(path,old,"completed")
+    return True
+
 def run(cfg,gh,state,now,executor=execute):
     gh.verify_repo(cfg["repository_id"])
     lock=state/"poll.lock"
@@ -692,6 +758,11 @@ def run(cfg,gh,state,now,executor=execute):
             old=strict_json(p.read_text())
             if old["repository_id"]!=cfg["repository_id"]:raise ValueError("State repository mismatch")
             if old["delivery"]=="closed":continue
+            if old["delivery"]=="pipeline":
+                if advance_pipeline(p,old,cfg):
+                    if old["delivery"]=="pending":deliver(gh,p,old)
+                    return
+                active.update(LANES);continue
             if old["delivery"]=="queued":
                 publish_queue(old)
                 result=queue_result(old)
@@ -707,6 +778,7 @@ def run(cfg,gh,state,now,executor=execute):
             if req is None:continue
             n,iid,doc,h=req;p=state/f"issue-{iid}.json"
             if p.exists():continue
+            if active and doc["task"]=="run_pipeline":continue
             if active and doc["task"]=="run_profile":
                 lane=cfg.get("async_profiles",{}).get(doc["profile"])
                 if lane is None or lane in active:continue
@@ -716,6 +788,12 @@ def run(cfg,gh,state,now,executor=execute):
             if parse_request(latest,set(cfg["actor_ids"]),now)!=req:continue
             old={"repository_id":cfg["repository_id"],"issue_number":n,"issue_id":iid,
                  "request_sha256":h,"delivery":"running","result":None}
+            if doc["task"]=="run_pipeline":
+                spec=pipeline_spec(cfg,doc["pipeline"])
+                if spec is None:
+                    old.update(delivery="pending",result={"status":"rejected","reason":"pipeline_not_enabled"});save(p,old);deliver(gh,p,old);return
+                old.update(delivery="pipeline",pipeline=doc["pipeline"],pipeline_steps=spec,pipeline_sha256=pipeline_digest(spec),pipeline_index=0,pipeline_history=[],pipeline_child=None)
+                save(p,old);advance_pipeline(p,old,cfg);return
             if doc["task"]=="operate" or owner_inspection(doc,cfg):
                 if not operation_allowed(doc,cfg):
                     old.update(delivery="pending",result={"status":"rejected","reason":"not_enabled"})
