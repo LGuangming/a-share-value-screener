@@ -109,6 +109,11 @@ setfacl -m u:ashare-control:r-x "$sandbox"
 install -d -o root -g root -m 0755 "$spool"
 install -d -o ashare-control -g ashare-control-research -m 2750 "$spool/requests"
 install -d -o ashare-research -g ashare-control-research -m 2750 "$spool/results"
+# Do not depend on supplementary groups of the interactive runuser or service.
+# Default ACLs propagate to new receipt/request files; fchmod(0640) retains the
+# named reader's effective read bit while removing execute and write.
+setfacl -m u:ashare-research:r-x,d:u:ashare-research:r-x "$spool/requests"
+setfacl -m u:ashare-control:r-x,d:u:ashare-control:r-x "$spool/results"
 runuser -u ashare-research -- test -x "$cfg" || setfacl -m u:ashare-research:--x "$cfg"
 install -o root -g root -m 0644 "$root/bridge.py" "$root/worker.py" "$dest/"
 cat > "$backup/br04-smoke" <<'EOF'
@@ -185,8 +190,25 @@ runuser -u ashare-control -- /usr/bin/python3 -I -c 'import sys;sys.path.insert(
 runuser -u ashare-research -- /usr/bin/python3 -I -c 'import sys;sys.path.insert(0,"/opt/ashare-control");import worker;worker.config("/etc/ashare-control/operations-worker.json","operations");print("Operations config PASS")'
 runuser -u ashare-control -- test -w "$spool/requests"
 runuser -u ashare-control -- test -r "$spool/results"
+runuser -u ashare-control -- test -x "$spool/results"
 runuser -u ashare-control -- test -r "$sandbox"
+runuser -u ashare-research -- test -r "$spool/requests"
+runuser -u ashare-research -- test -x "$spool/requests"
 runuser -u ashare-research -- test -w "$spool/results"
+# Exercise actual 0640 file permissions, including the atomic worker receipt
+# write pattern, under the two real service identities.
+probe="$spool/requests/.br04-permission-probe"
+receipt="$spool/results/.br04-permission-probe"
+runuser -u ashare-control -- /usr/bin/python3 -I -c 'import os,sys; f=os.open(sys.argv[1],os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600);os.write(f,b"BR04 ACL probe");os.fchmod(f,0o640);os.close(f)' "$probe"
+runuser -u ashare-research -- /usr/bin/python3 -I -c 'import sys;from pathlib import Path;assert Path(sys.argv[1]).read_bytes()==b"BR04 ACL probe"' "$probe"
+runuser -u ashare-research -- /usr/bin/python3 -I -c 'import sys;from pathlib import Path;sys.path.insert(0,"/opt/ashare-control");import worker;worker.store(Path(sys.argv[1]),{"probe":True})' "$receipt"
+runuser -u ashare-control -- /usr/bin/python3 -I -c 'import sys;from pathlib import Path;sys.path.insert(0,"/opt/ashare-control");import bridge;assert bridge.bounded_json(Path(sys.argv[1]))=={"probe":True}' "$receipt"
+if runuser -u ashare-control -- test -w "$spool/results" || runuser -u ashare-research -- test -w "$spool/requests" || runuser -u ashare-control -- test -w "$receipt" || runuser -u ashare-research -- test -w "$probe"; then
+    echo "Cross-lane write permission unexpectedly granted" >&2; exit 1
+fi
+runuser -u ashare-control -- rm -- "$probe"
+runuser -u ashare-research -- rm -- "$receipt"
+echo "BR04 TWO-WAY SPOOL ACL PASS"
 systemctl start "$unit.service"
 systemctl enable --now "$unit.timer"
 echo "BR04 V8 SANDBOX READY; no live research target, production service or database mutation authorized."
