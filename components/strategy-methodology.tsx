@@ -2,6 +2,7 @@
 
 import { Scale } from "lucide-react";
 import type { StrategyDefinition } from "@/lib/strategies";
+import {isTechnicalId} from "@/lib/technical-screen";
 
 type Step={title:string;detail:string};
 type Guide={tag:string;title:string;subtitle:string;steps:Step[]};
@@ -32,7 +33,7 @@ const guides:Record<string,Guide>={
     ],
   },
   oversold_reversion_v0:{
-    tag:"MEAN REVERSION / PLANNED",
+    tag:"MEAN REVERSION / DAILY SCREEN",
     title:"短期超跌后的反转确认",
     subtitle:"研究5–20个交易日的超跌反转。",
     steps:[
@@ -57,7 +58,7 @@ const guides:Record<string,Guide>={
   },
 };
 
-export default function StrategyMethodology({strategy}:{strategy:StrategyDefinition}){
+export default function StrategyMethodology({strategy,technicalReady=false}:{strategy:StrategyDefinition;technicalReady?:boolean}){
   const guide=guides[strategy.id];
   if(!guide) return <section className="panel"><h2>筛选方法待登记</h2><p>{strategy.notes}</p></section>;
   return <div className="strategy-view-enter" aria-live="polite">
@@ -65,7 +66,7 @@ export default function StrategyMethodology({strategy}:{strategy:StrategyDefinit
       <span className="hero-label">{guide.tag}</span>
       <h2>{guide.title}</h2><p>{guide.subtitle}</p>
     </div><div className="hero-formula"><Scale size={24}/>
-      <strong>{strategy.status==="live"?"已运行每日筛选":"研究规则，尚未正式认证"}</strong>
+      <strong>{strategy.status==="live"?"已运行每日筛选":isTechnicalId(strategy.id)?technicalReady?"每日筛选运行中":"每日筛选待更新":"研究规则，尚未正式认证"}</strong>
       <small>策略版本：{strategy.version}</small>
     </div></div>
     <section className="panel">
