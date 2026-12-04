@@ -30,10 +30,10 @@ PROFILE=re.compile(r"[a-z][a-z0-9_-]{0,39}\Z")
 REPO=re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 MAX_RESPONSE=2_000_000
 TTL=900
-VERSION=5  # V3 H1 fixed profiles; wire protocol remains v1
+VERSION=6  # BR04-A1 opt-in bounded remote diagnostics; wire protocol remains v1
 LANES={"research","collection"}
 SPOOL=Path("/var/lib/ashare-control-spool")
-READ_TASKS={"capabilities","data_inventory","backtest_status","task_status","task_logs","docker_status","deployment_status","maintenance_status"}
+READ_TASKS={"inspect","capabilities","data_inventory","backtest_status","task_status","task_logs","docker_status","deployment_status","maintenance_status"}
 REPORT_KINDS={"preflight","signals","portfolio","walk","progress","containers","deployment","maintenance","runtime","security_audit","reference_capture","dividend_capture","h1_reconcile"}
 INVENTORY_KINDS={"market","security","dividend","reference"}
 MAX_REPORT_BYTES=4*1024*1024
@@ -65,7 +65,7 @@ def trusted_file(path, executable=False):
 def config(path):
     doc=strict_json(trusted_file(path).read_text())
     required={"repository","repository_id","actor_ids","profiles"}
-    if not required<=set(doc) or set(doc)-required-{"inventory","reports","async_profiles"}:
+    if not required<=set(doc) or set(doc)-required-{"inventory","reports","async_profiles","inspect_targets"}:
         raise ValueError("Invalid config fields")
     if (not REPO.fullmatch(doc["repository"]) or type(doc["repository_id"]) is not int or doc["repository_id"]<=0
         or not isinstance(doc["actor_ids"],list) or not doc["actor_ids"]
@@ -89,6 +89,7 @@ def config(path):
             raise ValueError("Invalid report alias")
         local_path(spec["file"])
     if len(doc.get("reports",{}))>32:raise ValueError("Too many report aliases")
+    validate_inspect_targets(doc.get("inspect_targets",{}))
     return doc
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -141,6 +142,10 @@ def parse_request(issue,actors,now):
         elif doc.get("task") in ("capabilities","data_inventory","task_status") and set(doc)=={"schema","task"}:pass
         elif doc.get("task") in ("backtest_status","task_logs","docker_status","deployment_status","maintenance_status") and set(doc)=={"schema","task","report"}:
             if not isinstance(doc["report"],str) or not PROFILE.fullmatch(doc["report"]):return None
+        elif doc.get("task")=="inspect" and set(doc)=={"schema","task","target","operation","relative"}:
+            if not isinstance(doc["target"],str) or not PROFILE.fullmatch(doc["target"]):return None
+            if doc["operation"] not in ("stat","list","log_summary"):return None
+            inspect_relative(doc["relative"])
         elif doc.get("task")=="run_profile" and set(doc)=={"schema","task","profile"}:
             if not isinstance(doc["profile"],str) or not PROFILE.fullmatch(doc["profile"]):return None
         else:return None
@@ -184,6 +189,99 @@ def open_local(path,directory=False):
         return fd
     except BaseException:
         os.close(fd);raise
+
+# BR04-A1: structured equivalents of stat, ls and bounded log triage.
+# No shell, arbitrary subprocess, raw file content, credentials or mutation.
+INSPECT_ROOTS=(Path("/var/lib/ashare-research-work"),Path("/opt/ashare/backtest"))
+INSPECT_OPS={"stat","list","log_summary"}
+INSPECT_COMPONENT=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
+INSPECT_SIGNATURES={
+    "permission_denied":r"permission denied|permissionerror",
+    "missing_file":r"no such file or directory|filenotfounderror",
+    "missing_dependency":r"modulenotfounderror|importerror",
+    "out_of_memory":r"out of memory|memoryerror|oom.kill",
+    "timeout":r"timed out|timeouterror|timeout expired",
+    "rate_limit":r"rate limit|too many requests|http 429",
+    "disk_full":r"no space left on device|disk full",
+    "database_locked":r"database is locked|deadlock detected",
+    "traceback":r"traceback \(most recent call last\)",
+    "assertion":r"assertionerror",
+    "validation":r"valueerror|validationerror",
+    "subprocess_failed":r"calledprocesserror|non.zero exit status",
+}
+
+def inspect_relative(value):
+    if not isinstance(value,str) or len(value)>512:raise ValueError("Invalid relative path")
+    if value=="":return ()
+    parts=value.split("/")
+    if len(parts)>8 or any(not INSPECT_COMPONENT.fullmatch(x) for x in parts):
+        raise ValueError("Invalid relative path")
+    return tuple(parts)
+
+def validate_inspect_targets(targets):
+    if not isinstance(targets,dict) or len(targets)>16:raise ValueError("Invalid inspect targets")
+    for alias,spec in targets.items():
+        if not isinstance(alias,str) or not PROFILE.fullmatch(alias) or not isinstance(spec,dict) or set(spec)!={"root","operations"}:
+            raise ValueError("Invalid inspect target")
+        root=local_path(spec["root"])
+        if not any(root.is_relative_to(base) for base in INSPECT_ROOTS):
+            raise ValueError("Inspect root outside permitted research directories")
+        ops=spec["operations"]
+        if not isinstance(ops,list) or not ops or any(not isinstance(x,str) or x not in INSPECT_OPS for x in ops) or len(set(ops))!=len(ops):
+            raise ValueError("Invalid inspect operations")
+
+def inspect_request(doc,cfg):
+    spec=cfg.get("inspect_targets",{}).get(doc["target"])
+    op=doc["operation"]
+    if not spec or op not in spec["operations"]:
+        return {"status":"rejected","reason":"inspect_not_locally_enabled"}
+    path=local_path(spec["root"]).joinpath(*inspect_relative(doc["relative"]))
+    try:
+        if op=="stat":
+            try:fd=open_local(path,True);kind="directory"
+            except NotADirectoryError:fd=open_local(path);kind="file"
+            try:
+                st=os.fstat(fd)
+                data={"type":kind,"size_bytes":st.st_size,"mode":format(stat.S_IMODE(st.st_mode),"04o"),
+                      "modified_unix":int(st.st_mtime)}
+            finally:os.close(fd)
+        elif op=="list":
+            fd=open_local(path,True)
+            try:
+                names=[];scanned=0;truncated=False
+                with os.scandir(fd) as scan:
+                    for e in scan:
+                        scanned+=1
+                        if scanned>100:truncated=True;break
+                        if not INSPECT_COMPONENT.fullmatch(e.name):continue
+                        if e.is_dir(follow_symlinks=False):kind="directory"
+                        elif e.is_file(follow_symlinks=False):kind="file"
+                        else:continue
+                        names.append({"name":e.name,"type":kind})
+                data={"entries":sorted(names,key=lambda e:e["name"]),"truncated":truncated}
+            finally:os.close(fd)
+        elif op=="log_summary":
+            if path.suffix.lower() not in (".log",".txt",".err",".out"):
+                return {"status":"rejected","reason":"unsupported_log_suffix"}
+            fd=open_local(path)
+            with os.fdopen(fd,"rb") as log:
+                size=os.fstat(log.fileno()).st_size
+                log.seek(max(0,size-65536))
+                raw=log.read(65536)
+            counts={k:0 for k in INSPECT_SIGNATURES}
+            last=None
+            for line in raw.decode("utf-8",errors="replace").splitlines():
+                for k,pattern in INSPECT_SIGNATURES.items():
+                    if re.search(pattern,line,re.IGNORECASE):
+                        counts[k]+=1;last=k
+            data={"bytes_examined":len(raw),"tail_only":size>65536,
+                  "signatures":{k:v for k,v in counts.items() if v},"last_signature":last,
+                  "raw_content_returned":False}
+        else:return {"status":"rejected","reason":"unsupported_operation"}
+        return {"status":"completed","operation":op,"target":doc["target"],"inspection":data}
+    except FileNotFoundError:return {"status":"unavailable","reason":"not_found"}
+    except PermissionError:return {"status":"unavailable","reason":"permission_denied"}
+    except (OSError,ValueError):return {"status":"unavailable","reason":"unsafe_or_unreadable_path"}
 
 def bounded_json(path):
     fd=open_local(path)
@@ -331,8 +429,9 @@ def clean_report(kind,doc):
 
 def diagnostics(doc,cfg,state):
     task=doc["task"]
+    if task=="inspect":return inspect_request(doc,cfg)
     if task=="capabilities":
-        return {"status":"completed","bridge_version":VERSION,"inventory":sorted(cfg.get("inventory",{})),
+        return {**({"inspect_targets":{k:v["operations"] for k,v in cfg["inspect_targets"].items()}} if cfg.get("inspect_targets") else {}),"status":"completed","bridge_version":VERSION,"inventory":sorted(cfg.get("inventory",{})),
                 "reports":{k:v["kind"] for k,v in cfg.get("reports",{}).items()},
                 "profiles":sorted(cfg["profiles"]),"async_profiles":cfg.get("async_profiles",{}),"async_execution":bool(cfg.get("async_profiles")),"raw_logs":False,"remote_shell":False}
     if task=="data_inventory":
