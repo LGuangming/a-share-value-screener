@@ -97,17 +97,8 @@ def run(task,budget=40,day=None,apply=False,year=2025,*,days=200,min_sessions=50
                     run_module("technical_daily_screen",["--publish","--pipeline-lock-held"],env)
                 except subprocess.CalledProcessError:
                     print("TECHNICAL_SCREEN_FAILED; previous research snapshot retained",flush=True)
-            if env.get("ASHARE_TECHNICAL_SCREEN")=="1":
-                try:
-                    run_module("quality_daily_screen",["--publish","--pipeline-lock-held"],env)
-                except subprocess.CalledProcessError:
-                    print("QUALITY_SCREEN_FAILED; previous quality snapshot retained",flush=True)
         elif task=="technical-screen":
             run_module("technical_daily_screen",["--publish","--pipeline-lock-held"],env)
-            try:
-                run_module("quality_daily_screen",["--publish","--pipeline-lock-held"],env)
-            except subprocess.CalledProcessError:
-                print("QUALITY_SCREEN_FAILED; previous quality snapshot retained",flush=True)
         elif task=="financial":
             run_module("cli",["refresh-financials","--archive-first","--budget",str(budget)],env)
             run_module("cli",["recalculate-ncav","--trigger-local-run-id",run_id],env)
