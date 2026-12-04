@@ -216,12 +216,22 @@ def main():
     a = p.parse_args()
     if archive_driver() != "local":
         raise RuntimeError("Technical daily screen requires the local VPS archive")
-    if a.pipeline_lock_held:
+    def run():
         build(a.publish)
+        if a.publish:
+            # The existing authorized technical service may invoke this module directly.
+            # Quality has an independent pointer; never roll back the two technical results.
+            from .quality_daily_screen import build as build_quality
+            try:
+                build_quality(publish=True)
+            except Exception as exc:
+                print("QUALITY_SCREEN_FAILED; previous quality snapshot retained: "+type(exc).__name__,flush=True)
+    if a.pipeline_lock_held:
+        run()
     else:
         root,_ = local_config()
         with archive_lock(root,"pipeline"):
-            build(a.publish)
+            run()
 
 
 if __name__ == "__main__":
