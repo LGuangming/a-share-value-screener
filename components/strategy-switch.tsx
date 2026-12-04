@@ -5,17 +5,18 @@ import Link from "next/link";
 import { ArrowUpRight, Database, SlidersHorizontal } from "lucide-react";
 import { findStrategy, requirementLabels, strategies, strategyStatusLabel } from "@/lib/strategies";
 import StrategyMethodology from "@/components/strategy-methodology";
-import TechnicalScreen from "@/components/technical-screen";
+import TechnicalScreen, {UnpublishedStrategyScreen} from "@/components/technical-screen";
 import {isTechnicalId} from "@/lib/technical-screen";
 
 /** Changing strategy only switches the local research view: no database query or route wait. */
 export default function StrategySwitch({
-  mode, requestedId, children, summary,
+  mode, requestedId, children, summary, technicalReady=false,
 }: {
   mode: "screen" | "signals" | "methodology";
   requestedId?: string;
   children?: ReactNode;
   summary?: ReactNode;
+  technicalReady?: boolean;
 }) {
   const [selectedId, setSelectedId] = useState(
     mode==="screen" && requestedId==="summary" ? "summary" : findStrategy(requestedId ?? "")?.id ?? "netnet_v1"
@@ -56,7 +57,7 @@ export default function StrategySwitch({
           <h2>{mode === "screen" ? "选股策略" : mode === "signals" ? "交易观察策略" : "筛选方法策略"}</h2>
           <p>切换策略查看规则、参数和数据条件。</p>
         </div>
-        {!showSummary && <span className={`strategy-state strategy-state-${selected.status}`}>{strategyStatusLabel[selected.status]}</span>}
+        {!showSummary && <span className={`strategy-state strategy-state-${isTechnicalId(selected.id)&&technicalReady?"live":selected.status}`}>{isTechnicalId(selected.id)&&!technicalReady?"每日筛选待更新":strategyStatusLabel[selected.status]}</span>}
       </div>
       <div className="strategy-switch-options" role="tablist" aria-label="研究策略">
         {mode==="screen" && <button type="button" role="tab" aria-selected={showSummary} className={`strategy-switch-option${showSummary?" is-selected":""}`} onClick={()=>chooseStrategy("summary")}><strong>策略汇总</strong></button>}
@@ -111,7 +112,8 @@ export default function StrategySwitch({
           <div className={canShowLive ? "strategy-view-enter" : "strategy-inactive"} hidden={!canShowLive}>{children}</div>
           {!canShowLive && isTechnicalId(selected.id) &&
             <TechnicalScreen key={selected.id} id={selected.id} mode={mode}/>}
-          {!canShowLive && !isTechnicalId(selected.id) && <section key={selected.id} className="panel strategy-unavailable strategy-view-enter" aria-live="polite">
+          {!canShowLive && selected.id==="quality_momentum_v0" && <UnpublishedStrategyScreen mode={mode}/>}
+          {!canShowLive && !isTechnicalId(selected.id) && selected.id!=="quality_momentum_v0" && <section key={selected.id} className="panel strategy-unavailable strategy-view-enter" aria-live="polite">
       <div className="section-kicker">STRATEGY DATA STATUS</div>
       <h2>{selected.name} · {mode === "screen" ? "选股结果" : "交易观察"}</h2>
       <p>尚未发布{mode === "screen" ? "每日筛选结果" : "交易观察信号"}。</p>
