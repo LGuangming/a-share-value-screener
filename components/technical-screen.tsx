@@ -2,18 +2,16 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import Link from "next/link";
 import {AlertTriangle,ArrowRight,ArrowUpRight,ArrowUpDown,BarChart3,Database,Download,Filter,Layers,Search,Settings2,ShieldCheck,ChevronDown} from "lucide-react";
-import {TECHNICAL_IDS,validateTechnicalSnapshot,type TechnicalId,type TechnicalRow} from "@/lib/technical-screen";
+import {TECHNICAL_IDS} from "@/lib/technical-screen";
 import {Empty} from "@/components/empty";
-import {QUALITY_ID,validateQualitySnapshot} from "@/lib/quality-momentum";
+import {QUALITY_ID} from "@/lib/quality-momentum";
+import type {ScreenKey as Key,ScreenRow,ScreenId,ScreenResult} from "@/lib/strategy-screen-data";
 import ToolbarFlyout from "@/components/toolbar-flyout";
 import {WatchButton,useWatchlist} from "@/components/workspace-preferences";
 import {PreviewButton} from "@/components/stock-preview";
 import {useCompareSelection,CompareCheckbox,CompareToolbar} from "@/components/compare-selection";
 import {MiniTrend,useMiniTrends} from "@/components/mini-trends";
 
-type Key="price"|"ma20"|"ma50"|"score"|"prior_return"|"prior_rsi"|"prior_bias"|"amount20_yuan"|"roa_ytd"|"cashflow_assets_ytd"|"pb"|"momentum60";
-type ScreenRow=Pick<TechnicalRow,"ts_code"|"name"|"industry"|"price">&Partial<Record<Key,number|null>>;
-type ScreenData={trade_date:string;coverage:{eligible:number;observed_today:number;ready:number};rows:ScreenRow[];report_date?:string};
 type Column={key:Key;label:string;format?:"percent"|"amount"};
 const common:Column[]=[{key:"price",label:"收盘价"}];
 const trendColumns:Column[]=[...common,{key:"ma20",label:"MA20"},{key:"ma50",label:"MA50"},{key:"score",label:"均线强度",format:"percent"},{key:"amount20_yuan",label:"20日均成交额（亿元）",format:"amount"}];
@@ -24,11 +22,8 @@ function display(row:ScreenRow,c:Column){const n=row[c.key]??null;return c.forma
 function csvCell(value:unknown){const raw=String(value??"");const safe=/^[=+@\t\r\n]/.test(raw)||(/^-/.test(raw)&&! /^-\d+(\.\d+)?$/.test(raw))?"'"+raw:raw;return '"'+safe.replace(/"/g,'""')+'"';}
 const count=(n:number)=>n.toLocaleString("zh-CN");
 
-export default function TechnicalScreen({id,mode}:{id:TechnicalId|typeof QUALITY_ID;mode:"screen"|"signals"}){
-  const [data,setData]=useState<ScreenData|null>(null);
-  const [error,setError]=useState("");
-  const [loading,setLoading]=useState(true);
-  const [reload,setReload]=useState(0);
+export default function TechnicalScreen({id,mode,result,onRefresh,refreshing}:{id:ScreenId;mode:"screen"|"signals";result:ScreenResult;onRefresh:()=>void;refreshing:boolean}){
+  const {data,error}=result;
   const [search,setSearch]=useState("");
   const [industry,setIndustry]=useState("");
   const [watchOnly,setWatchOnly]=useState(false);
@@ -51,20 +46,6 @@ export default function TechnicalScreen({id,mode}:{id:TechnicalId|typeof QUALITY
   const watched=useMemo(()=>new Set(watchlist.map(w=>w.ts_code)),[watchlist]);
   const name=quality?"质量动量多因子":trend?"MA20/50 趋势观察":"短期超跌反转";
   const rules=quality?"累计净利润/总资产、累计经营现金流/总资产、1/PB及60日复权收益率等权百分位排名；综合排名前20%，且盈利、现金流、动量均为正。":trend?"MA20高于MA50、MA20五日上升、近五日回踩MA20±2%、收盘突破前日最高价。":"前日10日跌幅≤−10%、RSI14低于30、MA20乖离率低于−8%；当日收盘突破前日最高价且成交量高于前五日均量。";
-  useEffect(()=>{
-    const ctrl=new AbortController();
-    setLoading(true);setError("");setData(null);
-    fetch(quality?"/api/quality-momentum":"/api/technical-screen",{signal:ctrl.signal,cache:"no-store"})
-      .then(async res=>{
-        const body=await res.json();
-        if(!res.ok)throw Error(body.error+(body.available_date?"（上次结果："+body.available_date+"）":""));
-        if(id===QUALITY_ID){const x=validateQualitySnapshot(body);return {trade_date:x.trade_date,report_date:x.report_date,rows:x.rows,coverage:{eligible:x.coverage.eligible,observed_today:x.coverage.market_ready,ready:x.coverage.ready}};}
-        const x=validateTechnicalSnapshot(body);return {trade_date:x.trade_date,rows:x.strategies[id],coverage:{eligible:x.coverage.eligible,observed_today:x.coverage.observed_today,ready:x.coverage.ready[id]}};
-      }).then(doc=>{if(!ctrl.signal.aborted)setData(doc);})
-      .catch(e=>{if(!ctrl.signal.aborted)setError(e instanceof Error?e.message:"读取失败");})
-      .finally(()=>{if(!ctrl.signal.aborted)setLoading(false);});
-    return ()=>ctrl.abort();
-  },[reload,id,quality]);
   useEffect(()=>{const close=()=>{setAdvanced(false);setColumnMenu(false);};window.addEventListener("a-share-strategy-change",close);return()=>window.removeEventListener("a-share-strategy-change",close);},[]);
   const rows=useMemo(()=>data?.rows??[],[data]);
   const industries=useMemo(()=>[...new Set(rows.map(r=>r.industry).filter((v):v is string=>!!v))].sort((a,b)=>a.localeCompare(b,"zh-CN")),[rows]);
@@ -86,8 +67,7 @@ export default function TechnicalScreen({id,mode}:{id:TechnicalId|typeof QUALITY
     const a=document.createElement("a");a.href=url;a.download=id+"-"+(data?.trade_date??"")+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   return <div className="strategy-view-enter" aria-live="polite">
-    {loading&&<section className="panel market-panel"><p role="status">正在读取已计算结果…</p></section>}
-    {error&&<section className="panel notice-panel"><Empty title="技术策略结果暂不可用" detail={error} type="warning"/><button type="button" className="tool-button" onClick={()=>setReload(v=>v+1)}>重试</button></section>}
+    {error&&<section className="panel notice-panel"><Empty title={`${name}结果暂不可用`} detail={error} type="warning"/><button type="button" className="tool-button" onClick={onRefresh} disabled={refreshing}>{refreshing?"更新中…":"重新读取"}</button></section>}
     {data&&<>
       <div className="source-note"><Database size={15}/><span>数据截止 {data.trade_date} · {quality?"可比财报期 "+data.report_date:"120 个已验证市场交易日"} · 研究预筛，非买入结论；历史回测及次日可成交性尚未验收。</span></div>
       <section className="netnet-parameter-panel" aria-label="即时筛选参数">
@@ -144,7 +124,7 @@ export default function TechnicalScreen({id,mode}:{id:TechnicalId|typeof QUALITY
 }
 
 /** A registered strategy without published data uses the same workspace. */
-export function UnpublishedStrategyScreen({mode}:{mode:"screen"|"signals"}){
+export function UnpublishedStrategyScreen({mode,detail}:{mode:"screen"|"signals";detail?:string}){
   return <div className="strategy-view-enter" aria-live="polite">
     <div className="source-note"><Database size={15}/><span>质量动量多因子尚未取得当日有效结果。</span></div>
     <section className="netnet-parameter-panel" aria-label="即时筛选参数">
@@ -160,7 +140,7 @@ export function UnpublishedStrategyScreen({mode}:{mode:"screen"|"signals"}){
         <button type="button" className="tool-button" disabled><Filter size={14}/> 高级筛选</button><button type="button" className="tool-button" disabled><Settings2 size={14}/> 列设置</button><button type="button" className="tool-button" disabled><Download size={14}/> 导出 CSV</button>
       </div></div>
       <div className="table-scroll"><table className="results-table resizable-results"><thead><tr>{["股票 / 行业","收盘价","盈利质量","估值因子","价格动量","综合评分","操作"].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody/></table></div>
-      <Empty title="尚未发布质量动量多因子结果" detail="当日结果通过校验后展示真实候选；当前不是零候选。"/>
+      <Empty title="尚未发布质量动量多因子结果" detail={(detail?detail+"。":"")+"当日结果通过校验后展示真实候选；当前不是零候选。"}/>
     </section>
   </div>;
 }

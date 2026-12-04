@@ -7,6 +7,7 @@ import { strategies } from "@/lib/strategies";
 import {technicalSummaryGroup,type SummaryGroup} from "@/lib/strategy-summary";
 import {technicalPublication} from "@/lib/technical-publication";
 import {qualityPublication} from "@/lib/quality-publication";
+import {preloadStrategyResults} from "@/lib/strategy-screen-data";
 import {isTechnicalId} from "@/lib/technical-screen";
 import ScreenerResults, { type ScreenTableRow } from "@/components/screener-results";
 import { latestSnapshot, screeningRowsStatus } from "@/lib/data";
@@ -62,7 +63,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <h1>选股中心</h1>
     </div><div className="history-page-actions"><Link className="tool-button" href="/candidate-history">历史候选变化</Link><span className="date-tag"><CalendarDays size={17}/>{snapshot?.trade_date ?? "等待数据发布"}</span></div></div>
 
-    <StrategySwitch mode="screen" requestedId={query.strategy} technicalReady={technical?.state==="ready" && technical.snapshot.trade_date===snapshot?.trade_date} qualityReady={quality?.state==="ready"&&quality.snapshot.trade_date===snapshot?.trade_date} summary={<StrategySummary groups={groups} day={snapshot?.trade_date??null}/>}>
+    <StrategySwitch mode="screen" requestedId={query.strategy} preloaded={preloadStrategyResults(snapshot?.trade_date??null,technical,quality)} technicalReady={technical?.state==="ready" && technical.snapshot.trade_date===snapshot?.trade_date} qualityReady={quality?.state==="ready"&&quality.snapshot.trade_date===snapshot?.trade_date} summary={<StrategySummary groups={groups} day={snapshot?.trade_date??null}/>}>
       {!snapshot && <div className="panel notice-panel">
         <Empty title="尚未取得每日筛选数据" detail={error || "请检查数据库和每日扫描任务。"} type="warning"/>
       </div>}
