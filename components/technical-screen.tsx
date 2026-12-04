@@ -146,11 +146,11 @@ export default function TechnicalScreen({id,mode}:{id:TechnicalId|typeof QUALITY
 /** A registered strategy without published data uses the same workspace. */
 export function UnpublishedStrategyScreen({mode}:{mode:"screen"|"signals"}){
   return <div className="strategy-view-enter" aria-live="polite">
-    <div className="source-note"><Database size={15}/><span>质量动量多因子尚未接入每日计算与结果发布。</span></div>
+    <div className="source-note"><Database size={15}/><span>质量动量多因子尚未取得当日有效结果。</span></div>
     <section className="netnet-parameter-panel" aria-label="即时筛选参数">
       <div className="netnet-parameter-heading"><strong>即时筛选参数</strong><small>等待结果发布</small></div>
       <div className="netnet-parameter-controls"><label className="screen-bound"><span>股价≤</span><input aria-label="最高价格" type="number" placeholder="不限" disabled/><span>元</span></label><button type="button" className="tool-button" disabled>恢复默认</button></div>
-      <p className="note">盈利质量、现金流、估值及价格动量；计算口径与发布条件尚待实现。</p>
+      <p className="note">盈利质量、现金流、估值及价格动量；计算口径已定义；等待当日计算与发布。</p>
     </section>
     <div className="stats-grid">{["筛选股票池","历史覆盖可计算","满足策略条件","尚不可计算"].map(label=><div className="stat-card" key={label}><span>{label}</span><strong>—</strong><small>待计算</small></div>)}</div>
     <section className="panel market-panel">
@@ -160,7 +160,7 @@ export function UnpublishedStrategyScreen({mode}:{mode:"screen"|"signals"}){
         <button type="button" className="tool-button" disabled><Filter size={14}/> 高级筛选</button><button type="button" className="tool-button" disabled><Settings2 size={14}/> 列设置</button><button type="button" className="tool-button" disabled><Download size={14}/> 导出 CSV</button>
       </div></div>
       <div className="table-scroll"><table className="results-table resizable-results"><thead><tr>{["股票 / 行业","收盘价","盈利质量","估值因子","价格动量","综合评分","操作"].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody/></table></div>
-      <Empty title="尚未发布质量动量多因子结果" detail="计算器及数据校验接入后展示真实每日候选；当前不是零候选。"/>
+      <Empty title="尚未发布质量动量多因子结果" detail="当日结果通过校验后展示真实候选；当前不是零候选。"/>
     </section>
   </div>;
 }
