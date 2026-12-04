@@ -4,7 +4,9 @@ import { Empty } from "@/components/empty";
 import StrategySwitch from "@/components/strategy-switch";
 import StrategySummary from "@/components/strategy-summary";
 import { strategies } from "@/lib/strategies";
-import type { SummaryGroup } from "@/lib/strategy-summary";
+import {technicalSummaryGroup,type SummaryGroup} from "@/lib/strategy-summary";
+import {technicalPublication} from "@/lib/technical-publication";
+import {isTechnicalId} from "@/lib/technical-screen";
 import ScreenerResults, { type ScreenTableRow } from "@/components/screener-results";
 import { latestSnapshot, screeningRowsStatus } from "@/lib/data";
 import {shadowScreen} from "@/lib/fin24-shadow";
@@ -18,17 +20,20 @@ type Query = { strategy?: string; q?: string; view?: string; order?: string;
 export default async function Dashboard({ searchParams }: { searchParams: Promise<Query> }) {
   const query = await searchParams;
   const { snapshot, error } = await latestSnapshot();
-  // Only Net-Net has a published scanner. Other strategies display their own
-  // condition catalog, not re-labeled Net-Net candidates.
+  // Technical research publications are independent of Net-Net and must match the scan day.
   const publishedCount=snapshot?.metrics.rows_published;
   const expectedRows=process.env.FIN24_READ_MODE==="standardized" &&
     snapshot?.metrics.screen_scope==="all_sh_sz_mainboard" &&
     typeof publishedCount==="number" && Number.isSafeInteger(publishedCount) && publishedCount>=0
       ? publishedCount : undefined;
-  const scan = snapshot ? await screeningRowsStatus(snapshot.trade_date, "netnet_v1",expectedRows) : { rows: [], error: null };
+  const [scan,technical] = await Promise.all([
+    snapshot ? screeningRowsStatus(snapshot.trade_date, "netnet_v1",expectedRows) : Promise.resolve({rows:[],error:null}),
+    snapshot ? technicalPublication() : Promise.resolve(null)
+  ]);
   const rows = scan.rows;
   const shadow = snapshot&&!scan.error?await shadowScreen(snapshot.trade_date):{state:"disabled" as const};
   const groups: SummaryGroup[] = await Promise.all(strategies.map(async (strategy): Promise<SummaryGroup> => {
+    if(isTechnicalId(strategy.id))return technicalSummaryGroup(strategy.id,strategy.name,technical?.state==="ready"?technical.snapshot:null,snapshot?.trade_date??null);
     if(strategy.status !== "live") return {id:strategy.id,name:strategy.name,state:"unpublished",rows:[]};
     if(!snapshot) return {id:strategy.id,name:strategy.name,state:error?"error":"unpublished",rows:[]};
     const result = strategy.id === "netnet_v1" ? scan : await screeningRowsStatus(snapshot.trade_date,strategy.id);

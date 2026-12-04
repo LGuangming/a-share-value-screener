@@ -33,7 +33,7 @@ export default function StrategySummary({groups,day}:{groups:SummaryGroup[];day:
     const a=document.createElement("a");a.href=url;a.download="value-radar-strategy-summary.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   return <section className="panel market-panel strategy-summary-panel">
-    <div className="panel-heading"><div><h2>策略汇总 <span className="count-badge">{combined.length}</span></h2><p>{day??"等待数据发布"} · 已选 {active.length}/{groups.length} 个策略 · 已发布 {ready.length} 个{unavailable>0?" · "+unavailable+" 个暂无可用结果":""}</p></div></div>
+    <div className="panel-heading"><div><h2>策略汇总 <span className="count-badge">{combined.length}</span></h2><p>{day??"等待数据发布"} · 研究预筛不代表买入建议 · 已选 {active.length}/{groups.length} 个策略 · 已发布 {ready.length} 个{unavailable>0?" · "+unavailable+" 个暂无可用结果":""}</p></div></div>
     <div className="summary-selection">
       <div className="summary-select-heading"><strong>纳入策略</strong><div><button type="button" onClick={()=>update(groups.map(g=>g.id))}>全选</button><button type="button" onClick={()=>update([])}>清空</button></div></div>
       <div className="summary-checkboxes">{groups.map(g=><label key={g.id} className="summary-choice"><input type="checkbox" checked={selected.includes(g.id)} onChange={e=>update(e.target.checked?[...selected,g.id]:selected.filter(id=>id!==g.id))}/><span>{g.name}</span><small>{g.state==="ready"?g.rows.filter(r=>r.is_candidate).length+" 只":g.state==="error"?"读取失败":"未发布"}</small></label>)}</div>

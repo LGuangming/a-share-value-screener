@@ -14,3 +14,17 @@ test("invalid or missing candidate data fails closed",()=>{
  const x=fixture();x.strategies[trend].push({ts_code:"300001.SZ",price:1,score:1});
  assert.throws(()=>validateTechnicalSnapshot(x));
 });
+
+test("technical strategy summary distinguishes published zero, unavailable, and stale day",()=>{
+ const src=fs.readFileSync(path.join(__dirname,"../lib/strategy-summary.ts"),"utf8");
+ const m={exports:{}};
+ new Function("module","exports",ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(m,m.exports);
+ const group=m.exports.technicalSummaryGroup;
+ assert.equal(group(trend,"trend",fixture(),"2026-12-04").state,"ready");
+ assert.deepEqual(group(trend,"trend",fixture(),"2026-12-04").rows,[]);
+ assert.equal(group(trend,"trend",null,"2026-12-04").state,"error");
+ assert.equal(group(trend,"trend",fixture(),"2026-12-03").state,"unpublished");
+ const x=fixture();x.strategies[trend].push({ts_code:"600000.SH",name:"sample",industry:null,price:10});
+ const r=group(trend,"trend",x,"2026-12-04").rows[0];
+ assert.equal(r.market_cap_yuan,null);assert.equal(r.is_candidate,true);
+});
