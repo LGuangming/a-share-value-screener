@@ -126,7 +126,7 @@ def research(stage,d):
     from value_screener.technical_research import sha256,write_new
     if WORK.resolve()!=WORK:raise ValueError("Invalid H1 work root")
     WORK.mkdir(mode=0o700,exist_ok=True)
-    for p in (WORK/"signals",WORK/"scratch",RUN,RUN/"portfolio"):
+    for p in (WORK/"signals",WORK/"scratch",RUN,RUN/"signals",RUN/"portfolio"):
         if p.resolve()!=p:raise ValueError("Invalid H1 work directory")
         p.mkdir(mode=0o700,exist_ok=True)
     contract={**d,"warmup":WARMUP.isoformat(),"start":START.isoformat(),"end":END.isoformat(),"execution":EXECUTION}
@@ -171,10 +171,12 @@ def research(stage,d):
             # Rebuild signals in the V5 directory rather than reuse uncertified V4 artifacts.
             signals=RUN/"signals"
             if not (signals/"summary.json").is_file():
+                phase="signals"
                 call("signals","bt04_research",common+period+warm+
                      ["--output",str(signals),"--shards","16","--provisional"])
             if not (signals/"summary.json").is_file():
                 raise ValueError("Full V5 signals required")
+            phase="reconcile"
             state("reconcile","running")
             candidate=RUN/"dividend-candidates.json"
             doc=reconcile.build(Path(d["market"]),Path(d["security"]),RAW,WORK/"scratch",
