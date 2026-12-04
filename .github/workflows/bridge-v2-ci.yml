@@ -19,3 +19,4 @@ jobs:
       - run: python3 -m unittest discover -s ops/vps-control -p 'test_worker_v5.py' -v
       - run: bash -n ops/vps-control/deploy-h1-v5.sh
       - run: python3 -m py_compile ops/vps-control/audit-bt05-i1.py
+      - run: python3 -m py_compile ops/vps-control/audit-bt05-i2.py
