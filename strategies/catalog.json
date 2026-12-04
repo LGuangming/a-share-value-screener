@@ -47,12 +47,12 @@
   },
   {
     "id": "ma_trend_research_v0",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "name": "MA20/50 趋势观察",
     "family": "技术趋势",
     "status": "research",
     "description": "观察MA20/MA50趋势及短期价格回踩信号。",
-    "universe": "沪深主板历史日线股票池（拟）",
+    "universe": "当前沪深主板、非ST、上市至少120个市场交易日",
     "requirements": [
       "daily_ohlcv",
       "adj_factor",
@@ -79,16 +79,16 @@
         "max": 200
       }
     ],
-    "notes": "研究中，暂无每日筛选结果。"
+    "notes": "每日收盘研究预筛；以120个已验证市场交易日计算，缺失行情或因子不填零；未通过历史回测与成交验收，不代表买入建议。"
   },
   {
     "id": "oversold_reversion_v0",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "name": "短期超跌反转",
     "family": "均值回归",
-    "status": "planned",
+    "status": "research",
     "description": "结合短期跌幅、成交量和价格反弹确认，研究5–20个交易日持仓。",
-    "universe": "沪深主板（拟）",
+    "universe": "当前沪深主板、非ST、上市至少120个市场交易日",
     "requirements": [
       "daily_ohlcv",
       "adj_factor",
@@ -107,7 +107,7 @@
         "max": 30
       }
     ],
-    "notes": "计划开发，尚未发布每日筛选结果。"
+    "notes": "每日收盘研究预筛；以120个已验证市场交易日计算，缺失行情或因子不填零；未通过历史回测与成交验收，不代表买入建议。"
   },
   {
     "id": "quality_momentum_v0",

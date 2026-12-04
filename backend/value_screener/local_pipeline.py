@@ -12,7 +12,7 @@ from .archive_storage import archive_driver,local_config
 from .local_archive import archive_lock
 
 TASKS=("market","financial","maintenance","backtest","history-prices",
-       "history-archive","historical-st","financial-diagnosis")
+       "history-archive","historical-st","financial-diagnosis","technical-screen")
 CONFIRM="RUN-LOCAL-MAINTENANCE"
 
 def run_module(module,args,env,*,cwd=None):
@@ -90,6 +90,15 @@ def run(task,budget=40,day=None,apply=False,year=2025,*,days=200,min_sessions=50
             run_module("cli",["fetch-market"]+(["--date",day] if day else []),env)
             run_module("raw_incremental",["--trigger-local-run-id",run_id],env)
             run_module("cli",["recalculate-ncav","--trigger-local-run-id",run_id],env)
+            # Opt-in until first VPS data acceptance. A research failure must not
+            # invalidate an already-published Net-Net run.
+            if env.get("ASHARE_TECHNICAL_SCREEN")=="1":
+                try:
+                    run_module("technical_daily_screen",["--publish","--pipeline-lock-held"],env)
+                except subprocess.CalledProcessError:
+                    print("TECHNICAL_SCREEN_FAILED; previous research snapshot retained",flush=True)
+        elif task=="technical-screen":
+            run_module("technical_daily_screen",["--publish","--pipeline-lock-held"],env)
         elif task=="financial":
             run_module("cli",["refresh-financials","--archive-first","--budget",str(budget)],env)
             run_module("cli",["recalculate-ncav","--trigger-local-run-id",run_id],env)

@@ -5,6 +5,8 @@ import Link from "next/link";
 import { ArrowUpRight, Database, SlidersHorizontal } from "lucide-react";
 import { findStrategy, requirementLabels, strategies, strategyStatusLabel } from "@/lib/strategies";
 import StrategyMethodology from "@/components/strategy-methodology";
+import TechnicalScreen from "@/components/technical-screen";
+import {isTechnicalId} from "@/lib/technical-screen";
 
 /** Changing strategy only switches the local research view: no database query or route wait. */
 export default function StrategySwitch({
@@ -107,7 +109,9 @@ export default function StrategySwitch({
       ? <StrategyMethodology key={selected.id} strategy={selected}/>
       : <>
           <div className={canShowLive ? "strategy-view-enter" : "strategy-inactive"} hidden={!canShowLive}>{children}</div>
-          {!canShowLive && <section key={selected.id} className="panel strategy-unavailable strategy-view-enter" aria-live="polite">
+          {!canShowLive && isTechnicalId(selected.id) &&
+            <TechnicalScreen key={selected.id} id={selected.id} mode={mode}/>}
+          {!canShowLive && !isTechnicalId(selected.id) && <section key={selected.id} className="panel strategy-unavailable strategy-view-enter" aria-live="polite">
       <div className="section-kicker">STRATEGY DATA STATUS</div>
       <h2>{selected.name} · {mode === "screen" ? "选股结果" : "交易观察"}</h2>
       <p>尚未发布{mode === "screen" ? "每日筛选结果" : "交易观察信号"}。</p>

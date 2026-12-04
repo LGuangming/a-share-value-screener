@@ -25,8 +25,8 @@ const guides:Record<string,Guide>={
     subtitle:"MA20/MA50价格趋势研究。",
     steps:[
       {title:"样本与价格序列",detail:"研究沪深主板历史日线行情及复权价格。"},
-      {title:"趋势识别",detail:"比较MA20与MA50的相对位置及趋势变化。"},
-      {title:"信号确认",detail:"观察回踩、反弹和均线突破条件。"},
+      {title:"趋势识别",detail:"MA20高于MA50、收盘高于MA20、MA20高于五个市场交易日前。"},
+      {title:"信号确认",detail:"前五日有一日高低价区间触及当日MA20±2%，当日收盘突破前日最高价；20日平均成交额至少5000万元。"},
       {title:"可成交性约束",detail:"交易条件包括停牌、涨跌停、T+1及交易成本。"},
       {title:"验证和发布",detail:"样本内与样本外历史回测。"},
     ],
@@ -37,8 +37,8 @@ const guides:Record<string,Guide>={
     subtitle:"研究5–20个交易日的超跌反转。",
     steps:[
       {title:"基础股票池",detail:"沪深主板历史可交易股票池，包含历史ST及停牌状态。"},
-      {title:"识别超跌",detail:"10个交易日观察窗口；分析跌幅、波动率及成交量。"},
-      {title:"反弹确认",detail:"结合价格企稳、量价回升及流动性条件。"},
+      {title:"识别超跌",detail:"前一交易日10日复权跌幅≤−10%、RSI14低于30、收盘相对MA20乖离率低于−8%。"},
+      {title:"反弹确认",detail:"当日收盘突破前日最高价，且成交量高于前五日均量；20日平均成交额至少5000万元。"},
       {title:"风险与退出",detail:"持仓5–20个交易日；纳入止损、持仓上限、涨跌停与成交成本。"},
       {title:"策略检验",detail:"按市场环境比较收益、回撤、胜率、盈亏比及换手率。"},
     ],
@@ -65,7 +65,7 @@ export default function StrategyMethodology({strategy}:{strategy:StrategyDefinit
       <span className="hero-label">{guide.tag}</span>
       <h2>{guide.title}</h2><p>{guide.subtitle}</p>
     </div><div className="hero-formula"><Scale size={24}/>
-      <strong>{strategy.status==="live"?"已运行每日筛选":"研究规则，尚未上线"}</strong>
+      <strong>{strategy.status==="live"?"已运行每日筛选":"研究规则，尚未正式认证"}</strong>
       <small>策略版本：{strategy.version}</small>
     </div></div>
     <section className="panel">
