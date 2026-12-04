@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Fixed local production tasks. Root-owned, no remote arguments or credentials in receipts."""
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,9 @@ def check():
     if os.geteuid()!=0: raise ValueError("local administrator required")
     for p in (APP,CONF,UPDATER,DEPLOY,APP/"compose.yaml",APP/"compose.loopback.yaml",OUT):
         trusted(p)
+    # A later change to either root helper requires a new local review.
+    for p, digest in ((UPDATER,"be0c84088409c7e78113003892d1a2e652991a7c09ecc760394c7ece5a51b518"),(DEPLOY,"08a29bf599c1bc693db99d97a2c9007c594b46c98c4bba0976bdca84c8be1f2c")):
+        if hashlib.sha256(p.read_bytes()).hexdigest()!=digest: raise ValueError("reviewed production script changed")
 def receipt(name,doc):
     trusted(OUT)
     with tempfile.NamedTemporaryFile(mode="w",dir=OUT,delete=False) as f:
@@ -51,7 +55,7 @@ def web_state():
     row=run(["/usr/bin/docker","inspect","--format",
       '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{index .Config.Labels "org.opencontainers.image.revision"}}',cid],True).stdout.split()
     if len(row)!=3: return "unknown",None
-    state="healthy" if row[:2]==["running","healthy"] else "unhealthy"
+    state="healthy" if row[:2]==["running","healthy"] else "pending" if row[:2]==["running","starting"] else "unhealthy"
     return state,row[2] if re.fullmatch(r"[a-f0-9]{40}",row[2]) else None
 def deployment_report(state,revision=None):
     doc={"status":"LOCAL_DEPLOYMENT_SNAPSHOT_V1","state":state,"captured_unix":int(time.time())}
@@ -68,6 +72,10 @@ def deploy():
         run(["/usr/bin/python3",str(UPDATER),"apply","600000.SH","2025"],
             env={**ENV,"ASHARE_DEPLOY_CONFIRM":"APPLY-VERIFIED-PRODUCTION-PAIR"})
         state,current=web_state()
+        for _ in range(18):
+            if state!="pending": break
+            time.sleep(5)
+            state,current=web_state()
         deployment_report(state,current)
         if state!="healthy" or not current: raise ValueError("production health not verified")
         if current!=rev:

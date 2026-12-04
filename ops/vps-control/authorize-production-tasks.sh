@@ -29,6 +29,11 @@ for path in map(Path,("/opt/ashare/scripts/ashare-update.py","/opt/ashare/script
         s=p.stat(); assert s.st_uid==0 and not s.st_mode&0o022,p
 print("TRUSTED ROOT PATHS PASS")
 PY
+# Both scripts were reviewed byte-for-byte against the VPS receipts.
+sha256sum -c <<'HASHES'
+be0c84088409c7e78113003892d1a2e652991a7c09ecc760394c7ece5a51b518  /opt/ashare/scripts/ashare-update.py
+08a29bf599c1bc693db99d97a2c9007c594b46c98c4bba0976bdca84c8be1f2c  /opt/ashare/scripts/ashare-production-deploy.sh
+HASHES
 /usr/bin/python3 /opt/ashare/scripts/ashare-update.py plan 600000.SH 2025
 if [[ "$mode" == --check ]]; then echo "LOCAL AUTHORIZATION PREFLIGHT PASS"; exit 0; fi
 # Don't interrupt a live research job or replace an in-flight Bridge receipt.
@@ -144,8 +149,7 @@ runuser -u ashare-research -- /usr/bin/python3 -I -c 'import sys;from pathlib im
 systemd-analyze verify /etc/systemd/system/ashare-authorized-{release,technical}.{service,timer}
 systemctl daemon-reload
 # Authorization installs schedules; no immediate service start, image pull or scan.
-systemctl enable ashare-authorized-release.timer ashare-authorized-technical.timer
 committed=1
-echo "AUTHORIZATION INSTALLED; timers enabled but not started"
-echo "To activate schedules: systemctl start ashare-authorized-release.timer ashare-authorized-technical.timer"
+echo "AUTHORIZATION INSTALLED; timers disabled and not started"
+echo "Activate only after confirming existing deployment schedules are not duplicated."
 echo "Do not duplicate the existing 1Panel production schedule; retain it as manual fallback."
