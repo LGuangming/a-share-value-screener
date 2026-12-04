@@ -12,6 +12,9 @@ class RetirementTests(unittest.TestCase):
         self.assertEqual({p.name for p in ACTIVE.glob("*.yml")} |
                          {p.name for p in ACTIVE.glob("*.yaml")},
                          {"ci.yml", "docker-ci.yml", "vps-operations.yml", "vps-test-init-ci.yml"})
+        for name in ("bridge-v2-ci.yml", "bt05-i4-ci.yml", "fin18-b-baostock-pilot.yml", "h1-v5-ci.yml"):
+            self.assertTrue((ROOT / "docs/legacy-research-workflows" / name).is_file(), name)
+            self.assertFalse((ACTIVE / name).exists(), name)
         for name in RETIRED:
             self.assertTrue((ARCHIVE / name).is_file(), name)
             self.assertFalse((ACTIVE / name).exists(), name)

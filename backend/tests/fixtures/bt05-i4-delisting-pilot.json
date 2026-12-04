@@ -1,0 +1,23 @@
+{
+  "policy": "confirmed_delisting_zero_recovery_stress_not_certified",
+  "formal_backtest_ready": false,
+  "from": "2020-07-01",
+  "through": "2025-12-31",
+  "coverage": "two I2-observed events only; not complete universe",
+  "events": [
+    {
+      "code": "002118.SZ",
+      "announced": "2023-07-28",
+      "last_trade": "2023-06-15",
+      "effective": "2023-08-04",
+      "source_ref": "https://epaper.cs.com.cn/zgzqb/html/2023-07/31/nw.D110000zgzqb_20230731_2-B003.htm"
+    },
+    {
+      "code": "600811.SH",
+      "announced": "2025-04-28",
+      "last_trade": "2025-04-14",
+      "effective": "2025-04-30",
+      "source_ref": "https://www.sse.com.cn/disclosure/announcement/listing/stock/c/c_20250428_10777919.shtml ; https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11038687&stockid=600811"
+    }
+  ]
+}
