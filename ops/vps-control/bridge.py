@@ -30,7 +30,7 @@ PROFILE=re.compile(r"[a-z][a-z0-9_-]{0,39}\Z")
 REPO=re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 MAX_RESPONSE=2_000_000
 TTL=900
-VERSION=8  # BR04-A3/B/C/D: bounded commands and checkpointed workflows
+VERSION=9  # BR04: owner-side inspection, verified directory repair and bounded workflow evidence
 PROFILE_LANES={"research","collection"}
 LANES=PROFILE_LANES|{"operations"}
 SPOOL=Path("/var/lib/ashare-control-spool")
@@ -287,7 +287,7 @@ def inspect_request(doc,cfg):
     except PermissionError:return {"status":"unavailable","reason":"permission_denied"}
     except (OSError,ValueError):return {"status":"unavailable","reason":"unsafe_or_unreadable_path"}
 
-OPERATION_NAMES={"mkdir","ensure_directory_mode","ensure_directory","hash_file","log_summary","write_note","run_command","workflow"}
+OPERATION_NAMES={"mkdir","ensure_directory_mode","ensure_directory","hash_file","log_summary","write_note","run_command","workflow","stat","list","repair_directories"}
 DIR_OPERATIONS={"mkdir","ensure_directory_mode","ensure_directory"}
 OPERATION_ROOT=Path("/var/lib/ashare-research-work")
 OPERATION_MODES={"0700":0o700,"0750":0o750}
@@ -296,13 +296,24 @@ def validate_operation(doc, nested=False):
     base={"schema","task","target","operation"}
     if not isinstance(doc,dict) or not base<=set(doc):
         raise ValueError("Invalid operation request fields")
-    if doc["schema"]!=SCHEMA or doc["task"]!="operate":
+    if doc["schema"]!=SCHEMA or doc["task"] not in ("operate","inspect"):
         raise ValueError("Invalid operation protocol")
     if not isinstance(doc["target"],str) or not PROFILE.fullmatch(doc["target"]):
         raise ValueError("Invalid target")
     op=doc["operation"]
     if not isinstance(op,str) or op not in OPERATION_NAMES:
         raise ValueError("Invalid operation")
+    if doc["task"]=="inspect" and op not in INSPECT_OPS:raise ValueError("Invalid inspect operation")
+    if op=="repair_directories":
+        if set(doc)!=base|{"directories"} or not isinstance(doc["directories"],list) or not 1<=len(doc["directories"])<=8:
+            raise ValueError("Invalid repair directory plan")
+        seen=set()
+        for item in doc["directories"]:
+            if not isinstance(item,dict) or set(item)!={"relative","mode"}:raise ValueError("Invalid repair directory")
+            validate_operation({**item,"schema":SCHEMA,"task":"operate","target":doc["target"],"operation":"ensure_directory"},True)
+            if item["relative"] in seen:raise ValueError("Duplicate repair path")
+            seen.add(item["relative"])
+        return
     if op=="workflow":
         if nested or set(doc)!=base|{"steps"} or not isinstance(doc["steps"],list) or not 1<=len(doc["steps"])<=5:
             raise ValueError("Invalid workflow")
@@ -317,7 +328,7 @@ def validate_operation(doc, nested=False):
         if not isinstance(doc["command"],str) or not PROFILE.fullmatch(doc["command"]):
             raise ValueError("Invalid command alias")
         return
-    if not inspect_relative(doc["relative"]):
+    if not inspect_relative(doc["relative"]) and op not in ("stat","list"):
         raise ValueError("Operation must not change target root")
     if op in DIR_OPERATIONS and (not isinstance(doc["mode"],str) or doc["mode"] not in OPERATION_MODES):
         raise ValueError("Invalid mode")
@@ -346,10 +357,17 @@ def operation_allowed(doc,cfg):
     validate_operation(doc)
     spec=cfg.get("operation_targets",{}).get(doc["target"])
     if not spec or doc["operation"] not in spec["operations"]:return False
+    if doc["operation"]=="repair_directories":return "ensure_directory" in spec["operations"]
     if doc["operation"]=="workflow":
         return all(operation_allowed({**step,"schema":SCHEMA,"task":"operate","target":doc["target"]},cfg) for step in doc["steps"])
     if doc["operation"]=="run_command":return doc["command"] in spec.get("commands",[])
     return True
+
+def owner_inspection(doc,cfg):
+    if doc["task"]!="inspect":return False
+    spec=cfg.get("inspect_targets",{}).get(doc["target"])
+    owner=cfg.get("operation_targets",{}).get(doc["target"])
+    return bool(spec and owner and spec["root"]==owner["root"] and doc["operation"] in spec["operations"] and operation_allowed(doc,cfg))
 
 def bounded_json(path):
     fd=open_local(path)
@@ -589,6 +607,28 @@ def publish_queue(old):
     try:os.fsync(fd)
     finally:os.close(fd)
 
+def clean_inspection(op,raw):
+    if not isinstance(raw,dict):raise ValueError("Invalid inspection evidence")
+    if op=="stat":
+        if raw.get("type") not in ("directory","file") or not isinstance(raw.get("mode"),str) or not re.fullmatch(r"[0-7]{4}",raw["mode"]):
+            raise ValueError("Invalid stat evidence")
+        return {"type":raw["type"],"mode":raw["mode"],**numeric(raw,("size_bytes","modified_unix"))}
+    if op=="list":
+        entries=raw.get("entries")
+        if not isinstance(entries,list) or len(entries)>100:raise ValueError("Invalid list evidence")
+        out=[]
+        for e in entries:
+            if not isinstance(e,dict) or not isinstance(e.get("name"),str) or not INSPECT_COMPONENT.fullmatch(e["name"]) or e.get("type") not in ("file","directory"):
+                raise ValueError("Invalid list entry")
+            out.append({"name":e["name"],"type":e["type"]})
+        return {"entries":out,"truncated":raw.get("truncated") is True}
+    if op=="log_summary":
+        sig=raw.get("signatures",{})
+        if not isinstance(sig,dict):raise ValueError("Invalid log evidence")
+        last=raw.get("last_signature")
+        return {**numeric(raw,("bytes_examined",)),"signatures":numeric(sig,INSPECT_SIGNATURES),"last_signature":last if isinstance(last,str) and last in INSPECT_SIGNATURES else None,"tail_only":raw.get("tail_only") is True,"raw_content_returned":False}
+    raise ValueError("Unsupported inspection evidence")
+
 def queue_result(old):
     path=spool_path(old["lane"],"results",old["issue_id"])
     try:doc=bounded_json(path)
@@ -611,6 +651,9 @@ def queue_result(old):
         if isinstance(doc.get("sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",doc["sha256"]):result["sha256"]=doc["sha256"]
         if isinstance(doc.get("signatures"),dict):result["signatures"]=numeric(doc["signatures"],INSPECT_SIGNATURES)
         if isinstance(doc.get("last_signature"),str) and doc["last_signature"] in INSPECT_SIGNATURES:result["last_signature"]=doc["last_signature"]
+        if state=="completed" and "inspection" in doc:
+            result["inspection"]=clean_inspection(old["operation_request"]["operation"],doc["inspection"])
+        result.update(numeric(doc,("directories_checked","directories_changed")))
         result["operation"]=old["operation_request"]["operation"]
         result["target"]=old["operation_request"]["target"]
     if state=="running":return result
@@ -652,13 +695,13 @@ def run(cfg,gh,state,now,executor=execute):
             if active and doc["task"]=="run_profile":
                 lane=cfg.get("async_profiles",{}).get(doc["profile"])
                 if lane is None or lane in active:continue
-            if doc["task"]=="operate" and "operations" in active:continue
+            if (doc["task"]=="operate" or owner_inspection(doc,cfg)) and "operations" in active:continue
             # Fetch current issue and require exact request match before execution.
             latest=gh.call(f"/issues/{n}")
             if parse_request(latest,set(cfg["actor_ids"]),now)!=req:continue
             old={"repository_id":cfg["repository_id"],"issue_number":n,"issue_id":iid,
                  "request_sha256":h,"delivery":"running","result":None}
-            if doc["task"]=="operate":
+            if doc["task"]=="operate" or owner_inspection(doc,cfg):
                 if not operation_allowed(doc,cfg):
                     old.update(delivery="pending",result={"status":"rejected","reason":"not_enabled"})
                     save(p,old);deliver(gh,p,old);return
