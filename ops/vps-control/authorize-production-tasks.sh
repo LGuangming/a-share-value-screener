@@ -36,9 +36,11 @@ be0c84088409c7e78113003892d1a2e652991a7c09ecc760394c7ece5a51b518  /opt/ashare/sc
 HASHES
 /usr/bin/python3 /opt/ashare/scripts/ashare-update.py plan 600000.SH 2025
 if [[ "$mode" == --check ]]; then echo "LOCAL AUTHORIZATION PREFLIGHT PASS"; exit 0; fi
-# Don't interrupt a live research job or replace an in-flight Bridge receipt.
-for u in ashare-vps-control ashare-research-worker ashare-collection-worker ashare-operations-worker; do
-    case "$(systemctl show -p ActiveState --value "$u.service")" in inactive|failed) ;; *) echo "BLOCK: active $u; retry authorization in idle window"; exit 1;; esac
+# Stop timer activation, never stop a running worker. Preserve prior timer state.
+units=(ashare-vps-control ashare-research-worker ashare-collection-worker ashare-operations-worker)
+active=()
+for u in "${units[@]}"; do
+    if systemctl is-active --quiet "$u.timer"; then active+=("$u.timer"); fi
 done
 systemctl is-active --quiet ashare-vps-control.timer
 systemctl is-active --quiet ashare-operations-worker.timer
@@ -59,15 +61,32 @@ finish(){
         for u in ashare-authorized-release ashare-authorized-technical; do rm -f "/etc/systemd/system/$u.service" "/etc/systemd/system/$u.timer"; done
         systemctl daemon-reload
     fi
-    systemctl start ashare-vps-control.timer ashare-operations-worker.timer || rc=1
+    for timer in "${active[@]}"; do systemctl start "$timer" || rc=1; done
     echo "Authorization backup: $backup"
     exit "$rc"
 }
 trap finish EXIT
-systemctl stop ashare-vps-control.timer ashare-operations-worker.timer
-for u in ashare-vps-control ashare-operations-worker ashare-research-worker; do
-    case "$(systemctl show -p ActiveState --value "$u.service")" in inactive|failed) ;; *) echo "BLOCK: active $u"; exit 1;; esac
+echo "===== PAUSE TIMER ACTIVATION (NO WORKER TERMINATION) ====="
+systemctl stop "${active[@]}"
+deadline=$((SECONDS+120))
+while :; do
+    busy=()
+    for u in "${units[@]}"; do
+        state="$(systemctl show -p ActiveState --value "$u.service")"
+        job="$(systemctl show -p Job --value "$u.service")"
+        case "$state" in
+            inactive|failed) if [[ -n "$job" && "$job" != 0 ]]; then busy+=("$u"); fi ;;
+            *) busy+=("$u") ;;
+        esac
+    done
+    if (( ${#busy[@]} == 0 )); then break; fi
+    if (( SECONDS >= deadline )); then
+        echo "BLOCK: active workers remain: ${busy[*]}; original timers will be restored"
+        exit 1
+    fi
+    sleep 2
 done
+echo "WORKER DRAIN PASS"
 python3 - <<'PY'
 import json
 from pathlib import Path
