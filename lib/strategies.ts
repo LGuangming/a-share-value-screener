@@ -28,7 +28,7 @@ export const strategies: StrategyDefinition[] =
 
 export const strategyStatusLabel: Record<StrategyStatus,string> = {
   live: "每日筛选运行中",
-  research: "研究测试",
+  research: "每日筛选运行中",
   planned: "计划开发",
 };
 
