@@ -76,7 +76,7 @@ finish(){
         systemctl stop "$unit.service" >/dev/null 2>&1
         cp -a "$backup/bridge.py" "$backup/worker.py" "$dest/"
         cp -a "$backup/config.json" "$cfg/"
-        rm -f -- "$cfg/operations-worker.json" "$drop" "/etc/systemd/system/$unit.service" "/etc/systemd/system/$unit.timer" "$dest/profiles/br04-smoke"
+        rm -f -- "$cfg/.br04-config.tmp" "$cfg/operations-worker.json" "$drop" "/etc/systemd/system/$unit.service" "/etc/systemd/system/$unit.timer" "$dest/profiles/br04-smoke"
         setfacl --restore="$backup/parents.acl"
         systemctl daemon-reload
         echo "Rolled back installed code/config; preserved candidate spool/sandbox for audit."
@@ -104,12 +104,12 @@ PY
 changed=1
 install -d -o ashare-research -g ashare-control-research -m 0750 "$sandbox"
 # Only the disposable target is exposed for inspection.
-setfacl -m u:ashare-control:--x "$base"
+runuser -u ashare-control -- test -x "$base" || setfacl -m u:ashare-control:--x "$base"
 setfacl -m u:ashare-control:r-x "$sandbox"
 install -d -o root -g root -m 0755 "$spool"
 install -d -o ashare-control -g ashare-control-research -m 2750 "$spool/requests"
 install -d -o ashare-research -g ashare-control-research -m 2750 "$spool/results"
-setfacl -m u:ashare-research:--x "$cfg"
+runuser -u ashare-research -- test -x "$cfg" || setfacl -m u:ashare-research:--x "$cfg"
 install -o root -g root -m 0644 "$root/bridge.py" "$root/worker.py" "$dest/"
 cat > "$backup/br04-smoke" <<'EOF'
 #!/bin/sh
