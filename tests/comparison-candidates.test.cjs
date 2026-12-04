@@ -31,3 +31,9 @@ test("comparison uses the same validated date-matched publication readers as the
  assert.match(ui,/候选数量待确认/);
  assert.match(ui,/部分策略尚未发布/);
 });
+
+test("scope dropdown uses a subdued focus border and inset keyboard focus",()=>{
+ const css=read("app/workspace.css");
+ assert.match(css,/\.compare-picker-field select:focus\{outline:none;box-shadow:none;border-color:color-mix/);
+ assert.match(css,/\.compare-picker-field select:focus-visible\{outline:2px solid var\(--accent\);outline-offset:-2px\}/);
+});
