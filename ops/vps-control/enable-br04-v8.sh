@@ -122,7 +122,7 @@ PY
 changed=1
 install -d -o ashare-research -g ashare-control-research -m 0750 "$sandbox"
 # Only the disposable target is exposed for inspection.
-runuser -u ashare-control -- test -x "$base" || setfacl -m u:ashare-control:--x "$base"
+runuser -u ashare-control -- /usr/bin/python3 -I -c 'import os,sys;assert os.access(sys.argv[1],os.X_OK)' "$base" || setfacl -m u:ashare-control:--x "$base"
 setfacl -m u:ashare-control:r-x "$sandbox"
 install -d -o root -g root -m 0755 "$spool"
 install -d -o ashare-control -g ashare-control-research -m 2750 "$spool/requests"
@@ -132,7 +132,7 @@ install -d -o ashare-research -g ashare-control-research -m 2750 "$spool/results
 # named reader's effective read bit while removing execute and write.
 setfacl -m u:ashare-research:r-x,d:u:ashare-research:r-x "$spool/requests"
 setfacl -m u:ashare-control:r-x,d:u:ashare-control:r-x "$spool/results"
-runuser -u ashare-research -- test -x "$cfg" || setfacl -m u:ashare-research:--x "$cfg"
+runuser -u ashare-research -- /usr/bin/python3 -I -c 'import os,sys;assert os.access(sys.argv[1],os.X_OK)' "$cfg" || setfacl -m u:ashare-research:--x "$cfg"
 install -o root -g root -m 0644 "$root/bridge.py" "$root/worker.py" "$dest/"
 cat > "$backup/br04-smoke" <<'EOF'
 #!/bin/sh
@@ -206,13 +206,10 @@ EOF
 systemctl daemon-reload
 runuser -u ashare-control -- /usr/bin/python3 -I -c 'import sys;sys.path.insert(0,"/opt/ashare-control");import bridge;assert bridge.VERSION==8;bridge.config("/etc/ashare-control/config.json");print("Bridge config PASS")'
 runuser -u ashare-research -- /usr/bin/python3 -I -c 'import sys;sys.path.insert(0,"/opt/ashare-control");import worker;worker.config("/etc/ashare-control/operations-worker.json","operations");print("Operations config PASS")'
-runuser -u ashare-control -- test -w "$spool/requests"
-runuser -u ashare-control -- test -r "$spool/results"
-runuser -u ashare-control -- test -x "$spool/results"
-runuser -u ashare-control -- test -r "$sandbox"
-runuser -u ashare-research -- test -r "$spool/requests"
-runuser -u ashare-research -- test -x "$spool/requests"
-runuser -u ashare-research -- test -w "$spool/results"
+# Verify real directory operations rather than external test -r/-x:
+# some implementations of effective-ID access checks do not honor named ACLs.
+runuser -u ashare-control -- /usr/bin/python3 -I -c 'import os,sys;sys.path.insert(0,"/opt/ashare-control");import bridge;[(os.close(bridge.open_local(p,True)),os.listdir(p)) for p in sys.argv[1:]]' "$spool/requests" "$spool/results" "$sandbox"
+runuser -u ashare-research -- /usr/bin/python3 -I -c 'import os,sys;sys.path.insert(0,"/opt/ashare-control");import bridge;[(os.close(bridge.open_local(p,True)),os.listdir(p)) for p in sys.argv[1:]]' "$spool/requests" "$spool/results"
 # Exercise actual 0640 file permissions, including the atomic worker receipt
 # write pattern, under the two real service identities.
 probe="$spool/requests/.br04-permission-probe"
@@ -221,9 +218,34 @@ runuser -u ashare-control -- /usr/bin/python3 -I -c 'import os,sys; f=os.open(sy
 runuser -u ashare-research -- /usr/bin/python3 -I -c 'import sys;from pathlib import Path;assert Path(sys.argv[1]).read_bytes()==b"BR04 ACL probe"' "$probe"
 runuser -u ashare-research -- /usr/bin/python3 -I -c 'import sys;from pathlib import Path;sys.path.insert(0,"/opt/ashare-control");import worker;worker.store(Path(sys.argv[1]),{"probe":True})' "$receipt"
 runuser -u ashare-control -- /usr/bin/python3 -I -c 'import sys;from pathlib import Path;sys.path.insert(0,"/opt/ashare-control");import bridge;assert bridge.bounded_json(Path(sys.argv[1]))=={"probe":True}' "$receipt"
-if runuser -u ashare-control -- test -w "$spool/results" || runuser -u ashare-research -- test -w "$spool/requests" || runuser -u ashare-control -- test -w "$receipt" || runuser -u ashare-research -- test -w "$probe"; then
-    echo "Cross-lane write permission unexpectedly granted" >&2; exit 1
-fi
+# Attempt real non-destructive write opens against the opposite queue. Never
+# truncate or modify the other identity's probe file.
+deny_write() {
+    runuser -u "$1" -- /usr/bin/python3 -I - "$2" "$3" <<'PY'
+import os,sys,uuid
+from pathlib import Path
+directory=Path(sys.argv[1])
+file=Path(sys.argv[2])
+candidate=directory/(".br04-deny-"+uuid.uuid4().hex)
+try:
+    fd=os.open(candidate,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+except PermissionError:
+    pass
+else:
+    os.close(fd)
+    candidate.unlink()
+    raise SystemExit("Opposite queue directory unexpectedly writable")
+try:
+    fd=os.open(file,os.O_WRONLY|os.O_NOFOLLOW)
+except PermissionError:
+    pass
+else:
+    os.close(fd)
+    raise SystemExit("Opposite queue file unexpectedly writable")
+PY
+}
+deny_write ashare-control "$spool/results" "$receipt"
+deny_write ashare-research "$spool/requests" "$probe"
 runuser -u ashare-control -- rm -- "$probe"
 runuser -u ashare-research -- rm -- "$receipt"
 echo "BR04 TWO-WAY SPOOL ACL PASS"
