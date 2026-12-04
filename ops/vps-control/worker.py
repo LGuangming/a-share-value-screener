@@ -37,7 +37,10 @@ def config(path,lane):
             if type(attempts) is not int or not 1<=attempts<=3 or not isinstance(codes,list) or len(codes)>8 or any(type(code) is not int or not 1<=code<=125 for code in codes) or (attempts>1 and not codes):
                 raise ValueError("Invalid retry policy")
         elif set(v)!=fields:raise ValueError("Invalid local worker profile")
-        if not bridge.PROFILE.fullmatch(k) or type(v["timeout_seconds"]) is not int or not 1<=v["timeout_seconds"]<=7200:
+        # Preserve the explicitly approved BT05 V5 twelve-hour research run.
+        # No other profile or lane gains a longer execution budget.
+        max_timeout=43200 if lane=="research" and k=="bt05-h1-v5-baseline" and v.get("script")=="/opt/ashare-control/profiles/bt05-h1-v5-baseline" else 7200
+        if not bridge.PROFILE.fullmatch(k) or type(v["timeout_seconds"]) is not int or not 1<=v["timeout_seconds"]<=max_timeout:
             raise ValueError("Invalid local worker profile")
         allowed=Path("/opt/ashare-control/profiles")
         script=bridge.trusted_file(v["script"],True)
