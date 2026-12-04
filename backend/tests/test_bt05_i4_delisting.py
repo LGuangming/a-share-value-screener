@@ -25,7 +25,7 @@ class DelistingTests(unittest.TestCase):
         self.assertEqual(r["corporate_actions"],[])
         cash=p.cash
         p=Portfolio.restore(cfg,FeeSchedule.fixed(cfg),p.checkpoint(),delistings=events)
-        r=p.step(D[3],{B:bar(B,D[3])},{B},{B:1.},[A])
+        r=p.step(D[3],{B:Bar(B,D[3],1.,1.,1.,1.,10000.,1.1,.9)},{B},{B:1.},[A])
         self.assertNotIn(A,p.holdings)
         self.assertEqual(r["corporate_actions"][0]["type"],"DELISTING_ZERO_RECOVERY_STRESS")
         self.assertFalse(any(f["side"]=="SELL" for f in r["fills"]))
@@ -34,7 +34,8 @@ class DelistingTests(unittest.TestCase):
         self.assertAlmostEqual(p.delisting_pnl,cash-cfg.initial_cash)
         self.assertEqual(p.metrics()["economic_exits"],1)
         self.assertEqual(p.metrics()["economic_win_rate"],0.)
-        self.assertIn(B,p.holdings) if cash>=1005.50 else self.assertNotIn(B,p.holdings)
+        self.assertIn(B,p.holdings)
+        self.assertGreaterEqual(p.cash,0.)
     def test_conflicting_bar_rejected(self):
         cfg,events,p=self.build()
         p.step(D[0],{A:bar(A,D[0])},{A},{A:1.},[A])
