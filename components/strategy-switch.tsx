@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Database, SlidersHorizontal } from "lucide-react";
+import {useRouter} from "next/navigation";
+import {unavailableResult,type PreloadedResults} from "@/lib/strategy-screen-data";
+import { ArrowUpRight, Database, SlidersHorizontal, RefreshCw } from "lucide-react";
 import { findStrategy, requirementLabels, strategies, strategyStatusLabel } from "@/lib/strategies";
 import StrategyMethodology from "@/components/strategy-methodology";
 import TechnicalScreen, {UnpublishedStrategyScreen} from "@/components/technical-screen";
@@ -10,7 +12,7 @@ import {isTechnicalId} from "@/lib/technical-screen";
 
 /** Changing strategy only switches the local research view: no database query or route wait. */
 export default function StrategySwitch({
-  mode, requestedId, children, summary, technicalReady=false, qualityReady=false,
+  mode, requestedId, children, summary, technicalReady=false, qualityReady=false, preloaded,
 }: {
   mode: "screen" | "signals" | "methodology";
   requestedId?: string;
@@ -18,7 +20,11 @@ export default function StrategySwitch({
   summary?: ReactNode;
   technicalReady?: boolean;
   qualityReady?: boolean;
+  preloaded?: PreloadedResults;
 }) {
+  const router=useRouter();
+  const [refreshing,startRefresh]=useTransition();
+  const refreshResults=()=>startRefresh(()=>router.refresh());
   const [selectedId, setSelectedId] = useState(
     mode==="screen" && requestedId==="summary" ? "summary" : findStrategy(requestedId ?? "")?.id ?? "netnet_v1"
   );
@@ -60,6 +66,7 @@ export default function StrategySwitch({
         </div>
         {!showSummary && <span className={`strategy-state strategy-state-${(isTechnicalId(selected.id)&&technicalReady||selected.id==="quality_momentum_v0"&&qualityReady)?"live":selected.status}`}>{isTechnicalId(selected.id)&&!technicalReady?"每日筛选待更新":selected.id==="quality_momentum_v0"?(qualityReady?"每日筛选运行中":"每日筛选待更新"):strategyStatusLabel[selected.status]}</span>}
       </div>
+      {mode!=="methodology"&&<div className="strategy-switch-footer"><span>策略结果已随页面加载，切换策略无需重新请求。</span><button type="button" className="tool-button" onClick={refreshResults} disabled={refreshing}><RefreshCw size={14}/>{refreshing?"更新中…":"刷新筛选结果"}</button></div>}
       <div className="strategy-switch-options" role="tablist" aria-label="研究策略">
         {mode==="screen" && <button type="button" role="tab" aria-selected={showSummary} className={`strategy-switch-option${showSummary?" is-selected":""}`} onClick={()=>chooseStrategy("summary")}><strong>策略汇总</strong></button>}
         {strategies.map(strategy =>
@@ -112,8 +119,8 @@ export default function StrategySwitch({
       : <>
           <div className={canShowLive ? "strategy-view-enter" : "strategy-inactive"} hidden={!canShowLive}>{children}</div>
           {!canShowLive && isTechnicalId(selected.id) &&
-            <TechnicalScreen key={selected.id} id={selected.id} mode={mode}/>}
-          {!canShowLive && selected.id==="quality_momentum_v0" && (qualityReady?<TechnicalScreen key={selected.id} id={selected.id} mode={mode}/>:<UnpublishedStrategyScreen mode={mode}/>)}
+            <TechnicalScreen key={selected.id} id={selected.id} mode={mode} result={preloaded?.[selected.id]??unavailableResult} onRefresh={refreshResults} refreshing={refreshing}/>}
+          {!canShowLive && selected.id==="quality_momentum_v0" && (qualityReady?<TechnicalScreen key={selected.id} id={selected.id} mode={mode} result={preloaded?.[selected.id]??unavailableResult} onRefresh={refreshResults} refreshing={refreshing}/>:<UnpublishedStrategyScreen mode={mode} detail={preloaded?.quality_momentum_v0.error??undefined}/>)}
           {!canShowLive && !isTechnicalId(selected.id) && selected.id!=="quality_momentum_v0" && <section key={selected.id} className="panel strategy-unavailable strategy-view-enter" aria-live="polite">
       <div className="section-kicker">STRATEGY DATA STATUS</div>
       <h2>{selected.name} · {mode === "screen" ? "选股结果" : "交易观察"}</h2>
