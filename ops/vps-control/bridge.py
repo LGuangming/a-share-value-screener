@@ -30,7 +30,7 @@ PROFILE=re.compile(r"[a-z][a-z0-9_-]{0,39}\Z")
 REPO=re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 MAX_RESPONSE=2_000_000
 TTL=900
-VERSION=7  # BR04-A2 opt-in typed operations queue; wire protocol remains v1
+VERSION=8  # BR04-A3/B/C/D: bounded commands and checkpointed workflows
 PROFILE_LANES={"research","collection"}
 LANES=PROFILE_LANES|{"operations"}
 SPOOL=Path("/var/lib/ashare-control-spool")
@@ -287,23 +287,43 @@ def inspect_request(doc,cfg):
     except PermissionError:return {"status":"unavailable","reason":"permission_denied"}
     except (OSError,ValueError):return {"status":"unavailable","reason":"unsafe_or_unreadable_path"}
 
-OPERATION_NAMES={"mkdir","ensure_directory_mode"}
+OPERATION_NAMES={"mkdir","ensure_directory_mode","ensure_directory","hash_file","log_summary","write_note","run_command","workflow"}
+DIR_OPERATIONS={"mkdir","ensure_directory_mode","ensure_directory"}
 OPERATION_ROOT=Path("/var/lib/ashare-research-work")
 OPERATION_MODES={"0700":0o700,"0750":0o750}
 
-def validate_operation(doc):
-    if not isinstance(doc,dict) or set(doc)!={"schema","task","target","operation","relative","mode"}:
+def validate_operation(doc, nested=False):
+    base={"schema","task","target","operation"}
+    if not isinstance(doc,dict) or not base<=set(doc):
         raise ValueError("Invalid operation request fields")
     if doc["schema"]!=SCHEMA or doc["task"]!="operate":
         raise ValueError("Invalid operation protocol")
     if not isinstance(doc["target"],str) or not PROFILE.fullmatch(doc["target"]):
         raise ValueError("Invalid target")
-    if not isinstance(doc["operation"],str) or doc["operation"] not in OPERATION_NAMES:
+    op=doc["operation"]
+    if not isinstance(op,str) or op not in OPERATION_NAMES:
         raise ValueError("Invalid operation")
+    if op=="workflow":
+        if nested or set(doc)!=base|{"steps"} or not isinstance(doc["steps"],list) or not 1<=len(doc["steps"])<=5:
+            raise ValueError("Invalid workflow")
+        for step in doc["steps"]:
+            if not isinstance(step,dict) or set(step)&{"schema","task","target"}:
+                raise ValueError("Invalid workflow step")
+            validate_operation({**step,"schema":SCHEMA,"task":"operate","target":doc["target"]},True)
+        return
+    extras={"relative","mode"} if op in DIR_OPERATIONS else {"command"} if op=="run_command" else {"relative","text"} if op=="write_note" else {"relative"}
+    if set(doc)!=base|extras:raise ValueError("Invalid operation fields")
+    if op=="run_command":
+        if not isinstance(doc["command"],str) or not PROFILE.fullmatch(doc["command"]):
+            raise ValueError("Invalid command alias")
+        return
     if not inspect_relative(doc["relative"]):
         raise ValueError("Operation must not change target root")
-    if not isinstance(doc["mode"],str) or doc["mode"] not in OPERATION_MODES:
+    if op in DIR_OPERATIONS and (not isinstance(doc["mode"],str) or doc["mode"] not in OPERATION_MODES):
         raise ValueError("Invalid mode")
+    if op=="write_note":
+        if not doc["relative"].endswith(".note.txt") or not isinstance(doc["text"],str) or len(doc["text"].encode())>512 or any(ord(c)<32 and c not in "\n\t" for c in doc["text"]):
+            raise ValueError("Only small plain-text notes allowed")
 
 def validate_operation_targets(targets):
     if not isinstance(targets,dict) or len(targets)>16:
@@ -321,7 +341,10 @@ def validate_operation_targets(targets):
 def operation_allowed(doc,cfg):
     validate_operation(doc)
     spec=cfg.get("operation_targets",{}).get(doc["target"])
-    return bool(spec and doc["operation"] in spec["operations"])
+    if not spec or doc["operation"] not in spec["operations"]:return False
+    if doc["operation"]=="workflow":
+        return all(step["operation"] in spec["operations"] for step in doc["steps"])
+    return True
 
 def bounded_json(path):
     fd=open_local(path)
@@ -576,9 +599,13 @@ def queue_result(old):
     result={"status":state,"profile":old["profile"],**numeric(doc,("exit_code","elapsed_seconds"))}
     if old["lane"]=="operations":
         reason=doc.get("reason")
-        if reason in ("not_enabled","not_found","permission_denied","unsafe_path","mode_mismatch","not_owner","already_exists","local_execution_error"):result["reason"]=reason
+        if reason in ("not_enabled","not_found","permission_denied","unsafe_path","mode_mismatch","not_owner","already_exists","local_execution_error","content_mismatch","oversized","command_not_enabled","interrupted_command","step_failed"):result["reason"]=reason
         if state=="completed" and doc.get("changed") in (True,False) and type(doc.get("changed")) is bool:
             result["changed"]=doc["changed"]
+        result.update(numeric(doc,("steps_completed","steps_total","attempts","bytes_examined","size_bytes")))
+        if isinstance(doc.get("sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",doc["sha256"]):result["sha256"]=doc["sha256"]
+        if isinstance(doc.get("signatures"),dict):result["signatures"]=numeric(doc["signatures"],INSPECT_SIGNATURES)
+        if isinstance(doc.get("last_signature"),str) and doc["last_signature"] in INSPECT_SIGNATURES:result["last_signature"]=doc["last_signature"]
         result["operation"]=old["operation_request"]["operation"]
         result["target"]=old["operation_request"]["target"]
     if state=="running":return result
