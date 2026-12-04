@@ -1,0 +1,21 @@
+name: BT05 I4 delisting CI
+on:
+  push:
+    branches: [research/bt05-i4-delisting]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install duckdb pyarrow pandas numpy requests
+      - run: python -m unittest discover -s tests -p 'test_bt05*.py' -v
+        working-directory: backend
+      - run: python -m py_compile backend/value_screener/bt05_delistings.py backend/value_screener/bt05_portfolio.py backend/value_screener/bt05_research.py
