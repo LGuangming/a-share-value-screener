@@ -108,10 +108,7 @@ def screen():
         try:
             dry=parse_screen(run(command,True).stdout,"dry_run"); completed=1
             progress("running",completed)
-            # Compare the last locally validated result before repeating a write.
-            last=OUT/"technical-screen-result.json"
-            if last.is_file() and json.loads(trusted(last).read_text())==dry:
-                progress("completed",2,0); return
+            # Publish the freshly verified snapshot, rather than trusting a stale receipt.
             published=parse_screen(run(command+["--publish"],True).stdout,"published")
             if published!=dry: raise ValueError("dry run and publication differ; investigate")
             receipt("technical-screen-result.json",published)

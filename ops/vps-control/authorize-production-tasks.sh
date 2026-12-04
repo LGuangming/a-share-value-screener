@@ -15,7 +15,8 @@ cfg=/etc/ashare-control
 grep -q '^VERSION=11 ' "$dest/bridge.py"
 # Check required existing permissions and actual paths, never read out secrets.
 runuser -u ashare-control -- /usr/bin/python3 -I -c 'import sys;sys.path.insert(0,"/opt/ashare-control");import bridge;d=bridge.config("/etc/ashare-control/config.json");assert bridge.VERSION==11;assert d["async_profiles"]["bt05-h1-v5-baseline"]=="research";assert d["async_profiles"]["bt03-security-audit"]=="research";assert "bt05-v5-run" in d["pipelines"];print("EXISTING BACKTEST AUTHORIZATION PASS")'
-/usr/bin/python3 -B -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' "$src/production_authorized_tasks.py"
+bash -n "$src/authorize-production-tasks.sh"
+/usr/bin/python3 -B "$src/test_production_authorized_tasks.py"
 # root-only existing verified updater; the local plan path does not deploy.
 test -f /opt/ashare/scripts/ashare-update.py
 test -f /opt/ashare/scripts/ashare-production-deploy.sh
