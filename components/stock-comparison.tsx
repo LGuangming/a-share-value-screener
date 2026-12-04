@@ -8,7 +8,7 @@ import {fixed,pct,moneyCny,signalLabel,stateLabel} from "@/lib/format";
 import {evaluateFundamentalReview,severityLabel} from "@/lib/review";
 import {shadowFacts,coherentShadowDetails,shadowStateLabel} from "@/lib/fin24-shadow-display";
 type Entry={code:string;detail?:WorkspaceDetail;error?:string};
-type CandidateGroup={id:string;name:string;error:string|null;count:number};
+type CandidateGroup={id:string;name:string;error:string|null;count:number|null};
 const PAGE_SIZE=20;
 export default function StockComparison({initialCodes,stocks,groups,day,directoryError}:{initialCodes:string[];stocks:WorkspaceStock[];groups:CandidateGroup[];day:string|null;directoryError:string|null}){
   const industryMenu=useRef<HTMLDetailsElement>(null);
@@ -32,6 +32,8 @@ export default function StockComparison({initialCodes,stocks,groups,day,director
   const pageCount=Math.max(1,Math.ceil(filtered.length/PAGE_SIZE)),currentPage=Math.min(page,pageCount);
   const visible=filtered.slice((currentPage-1)*PAGE_SIZE,currentPage*PAGE_SIZE);
   const scopeError=scope==="all"?directoryError:scope==="candidates"?groups.filter(g=>g.error).map(g=>g.name+"："+g.error).join("；"):groups.find(g=>g.id===scope)?.error;
+  const partialCandidates=scope==="candidates"&&groups.some(g=>g.error);
+  const unavailableScope=scope!=="all"&&scope!=="candidates"&&!!scopeError;
   const key=codes.join(",");
   useEffect(()=>{const controller=new AbortController();const list=key?key.split(","):[];
     setResults([]);Promise.all(list.map(async code=>{try{const r=await fetch("/api/research/"+encodeURIComponent(code),{signal:controller.signal});const d=await r.json();if(!r.ok||d.identity?.ts_code!==code)throw Error(d.error||"读取失败");return {code,detail:d as WorkspaceDetail};}catch{return {code,error:"研究数据暂不可用"};}})).then(r=>{if(!controller.signal.aborted)setResults(r);});return()=>controller.abort();},[key]);
@@ -67,7 +69,7 @@ export default function StockComparison({initialCodes,stocks,groups,day,director
       <div className="compare-picker-toolbar">
         <label className="compare-picker-field"><span>股票范围</span><select aria-label="股票范围" value={scope} onChange={e=>{setScope(e.target.value);setPage(1);}}>
           <option value="all">全部股票</option><option value="candidates">全部策略候选</option>
-          {groups.map(g=><option key={g.id} value={g.id}>{g.name}（{g.error?"暂不可用":g.count+"只"}）</option>)}
+          {groups.map(g=><option key={g.id} value={g.id}>{g.name}（{g.error||g.count===null?"暂不可用":g.count+"只"}）</option>)}
         </select></label>
         <div className="compare-picker-field"><span>所属行业</span><details ref={industryMenu} className="compare-industry-menu"><summary>{industries.length?"已选 "+industries.length+" 个行业":"全部行业"}</summary><div className="compare-industry-options">
           <button type="button" className="tool-button" onClick={()=>{setIndustries([]);setPage(1);}}>清除行业筛选</button>
@@ -76,8 +78,8 @@ export default function StockComparison({initialCodes,stocks,groups,day,director
         <div className="compare-picker-field compare-picker-query"><span>股票搜索</span><div className="search-field"><Search size={15}/><input value={query} maxLength={40} onChange={e=>{setQuery(e.target.value);setPage(1);}} placeholder="股票名称 / 代码" aria-label="搜索候选股票"/></div></div>
       </div>
       {codes.length>0&&<div className="compare-picked" aria-label="已选股票">{codes.map(code=><button key={code} type="button" className="tool-button" onClick={()=>toggle(code)} aria-label={"移除 "+code}>{identities.get(code)?.name??code}<X size={13}/></button>)}</div>}
-      <div className="compare-picker-meta"><span>共 {filtered.length} 只{scope!=="all"&&day?" · "+day:""}</span><span>{codes.length>=5?"已达到5只上限":"可跨筛选条件多选"}</span></div>
-      {scopeError&&<p role="status" className="muted">{scopeError}</p>}
+      <div className="compare-picker-meta"><span>{unavailableScope?"候选数量待确认":(partialCandidates?"已发布策略共 ":"共 ")+filtered.length+" 只"}{scope!=="all"&&day?" · "+day:""}</span><span>{codes.length>=5?"已达到5只上限":"可跨筛选条件多选"}</span></div>
+      {scopeError&&<p role="status" className="muted">{partialCandidates?"部分策略尚未发布，以下仅展示已验证候选。":""}{scopeError}</p>}
       <div className="table-scroll compare-picker-scroll"><table className="results-table compare-picker-table"><thead><tr><th>选择</th><th>股票</th><th>所属行业</th><th>命中策略</th></tr></thead><tbody>
         {visible.map(s=>{const checked=codes.includes(s.ts_code);return <tr key={s.ts_code} className={checked?"compare-picked-row":undefined}><td><input type="checkbox" className="v4-compare-checkbox" aria-label={"选择 "+s.name+" "+s.ts_code} checked={checked} disabled={!checked&&codes.length>=5} onChange={()=>toggle(s.ts_code)}/></td><td><span className="strong">{s.name}</span><small>{s.ts_code}</small></td><td>{s.industry||"未分类"}</td><td>{s.hits?.length?<div className="compare-strategy-hits">{s.hits.map(h=><span className="compare-strategy-chip" data-strategy={h.id} key={h.id}>{h.name}</span>)}</div>:"—"}</td></tr>;})}
         {!visible.length&&<tr><td colSpan={4} className="muted">{scopeError?"当前范围暂不可用":"暂无符合条件的股票"}</td></tr>}

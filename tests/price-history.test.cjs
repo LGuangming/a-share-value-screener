@@ -154,3 +154,22 @@ test("legacy cloud data workflows remain archived and inactive", () => {
   const markers = path.join(__dirname, "../.github/one-shot");
   assert.equal(fs.existsSync(markers) ? fs.readdirSync(markers).length : 0, 0);
 });
+
+test("custom market periods validate calendar dates and select cross-year records exactly",()=>{
+ const m={exports:{}};
+ new Function("module","exports",ts.transpileModule(fs.readFileSync(path.join(__dirname,"../lib/market-period.ts"),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(m,m.exports);
+ const {periodSource,yearsFor,withinPeriod}=m.exports;
+ const max="2026-12-04",source=periodSource("2023-07-01","2026-03-15",max);
+ assert.deepEqual(yearsFor(source),[2023,2024,2025,2026]);
+ assert.deepEqual(yearsFor(periodSource("2020-02-29","2020-02-29",max)),[2020]);
+ for(const [from,to] of [["2019-12-31",max],["2026-02-30",max],["2026-12-03","2026-12-05"],["2026-12-04","2026-12-03"],["",max]])assert.equal(periodSource(from,to,max),null);
+ assert.deepEqual(withinPeriod(["2023-06-30","2023-07-01","2026-03-15","2026-03-16"].map(day=>({day})),source).map(r=>r.day),["2023-07-01","2026-03-15"]);
+ assert.deepEqual(yearsFor("recent"),[]);
+ assert.match(chart,/最近120个交易日/);
+ assert.match(chart,/指定期间/);
+ assert.match(chart,/type="date" aria-label="行情开始日期"/);
+ assert.match(chart,/type="date" aria-label="行情结束日期"/);
+ assert.match(chart,/withinPeriod\(mergeArchivedBars\(all\),source\)/);
+ assert.match(chart,/withinPeriod\(all,source\)/);
+ assert.doesNotMatch(chart,/年归档<\/option>/);
+});
