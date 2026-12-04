@@ -1,10 +1,24 @@
 "use client";
-import {useEffect,useMemo,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 import Link from "next/link";
-import {TECHNICAL_IDS,validateTechnicalSnapshot,type TechnicalId,type TechnicalSnapshot} from "@/lib/technical-screen";
+import {AlertTriangle,ArrowRight,ArrowUpRight,ArrowUpDown,BarChart3,Database,Download,Filter,Layers,Search,Settings2,ShieldCheck,ChevronDown} from "lucide-react";
+import {TECHNICAL_IDS,validateTechnicalSnapshot,type TechnicalId,type TechnicalRow,type TechnicalSnapshot} from "@/lib/technical-screen";
+import {Empty} from "@/components/empty";
+import ToolbarFlyout from "@/components/toolbar-flyout";
+import {WatchButton,useWatchlist} from "@/components/workspace-preferences";
+import {PreviewButton} from "@/components/stock-preview";
+import {useCompareSelection,CompareCheckbox,CompareToolbar} from "@/components/compare-selection";
+import {MiniTrend,useMiniTrends} from "@/components/mini-trends";
 
+type Key="price"|"ma20"|"ma50"|"score"|"prior_return"|"prior_rsi"|"prior_bias"|"amount20_yuan";
+type Column={key:Key;label:string;format?:"percent"|"amount"};
+const common:Column[]=[{key:"price",label:"收盘价"}];
+const trendColumns:Column[]=[...common,{key:"ma20",label:"MA20"},{key:"ma50",label:"MA50"},{key:"score",label:"均线强度",format:"percent"},{key:"amount20_yuan",label:"20日均成交额（亿元）",format:"amount"}];
+const reversalColumns:Column[]=[...common,{key:"prior_return",label:"前日10日涨跌幅",format:"percent"},{key:"prior_rsi",label:"前日RSI14"},{key:"prior_bias",label:"前日MA20乖离",format:"percent"},{key:"amount20_yuan",label:"20日均成交额（亿元）",format:"amount"}];
 const fmt=(n:number|null,digits=2)=>n===null?"—":n.toFixed(digits);
-const pct=(n:number|null)=>n===null?"—":(n*100).toFixed(2)+"%";
+function display(row:TechnicalRow,c:Column){const n=row[c.key];return c.format==="percent"?(n===null?"—":fmt(n*100)+"%"):c.format==="amount"?fmt(n===null?null:n/1e8):fmt(n);}
+function csvCell(value:unknown){const raw=String(value??"");const safe=/^[=+@\t\r\n]/.test(raw)||(/^-/.test(raw)&&! /^-\d+(\.\d+)?$/.test(raw))?"'"+raw:raw;return '"'+safe.replace(/"/g,'""')+'"';}
+const count=(n:number)=>n.toLocaleString("zh-CN");
 
 export default function TechnicalScreen({id,mode}:{id:TechnicalId;mode:"screen"|"signals"}){
   const [data,setData]=useState<TechnicalSnapshot|null>(null);
@@ -13,7 +27,25 @@ export default function TechnicalScreen({id,mode}:{id:TechnicalId;mode:"screen"|
   const [reload,setReload]=useState(0);
   const [search,setSearch]=useState("");
   const [industry,setIndustry]=useState("");
+  const [watchOnly,setWatchOnly]=useState(false);
+  const [mini,setMini]=useState(false);
+  const [price,setPrice]=useState("");
   const [limit,setLimit]=useState(100);
+  const [order,setOrder]=useState<Key|null>(null);
+  const [ascending,setAscending]=useState(false);
+  const trend=id===TECHNICAL_IDS[0];
+  const available=trend?trendColumns:reversalColumns;
+  const [hidden,setHidden]=useState<Key[]>([]);
+  const columns=available.filter(c=>!hidden.includes(c.key));
+  const [advanced,setAdvanced]=useState(false);
+  const [columnMenu,setColumnMenu]=useState(false);
+  const advancedAnchor=useRef<HTMLDivElement>(null);
+  const columnAnchor=useRef<HTMLDivElement>(null);
+  const {codes,toggle,clear}=useCompareSelection();
+  const {items:watchlist}=useWatchlist();
+  const watched=useMemo(()=>new Set(watchlist.map(w=>w.ts_code)),[watchlist]);
+  const name=trend?"MA20/50 趋势观察":"短期超跌反转";
+  const rules=trend?"MA20高于MA50、MA20五日上升、近五日回踩MA20±2%、收盘突破前日最高价。":"前日10日跌幅≤−10%、RSI14低于30、MA20乖离率低于−8%；当日收盘突破前日最高价且成交量高于前五日均量。";
   useEffect(()=>{
     const ctrl=new AbortController();
     setLoading(true);setError("");setData(null);
@@ -27,35 +59,80 @@ export default function TechnicalScreen({id,mode}:{id:TechnicalId;mode:"screen"|
       .finally(()=>{if(!ctrl.signal.aborted)setLoading(false);});
     return ()=>ctrl.abort();
   },[reload]);
+  useEffect(()=>{const close=()=>{setAdvanced(false);setColumnMenu(false);};window.addEventListener("a-share-strategy-change",close);return()=>window.removeEventListener("a-share-strategy-change",close);},[]);
   const rows=useMemo(()=>data?.strategies[id]??[],[data,id]);
-  const industries=useMemo(()=>[...new Set(rows.map(r=>r.industry).filter((v):v is string=>!!v))].sort(),[rows]);
-  const filtered=useMemo(()=>rows.filter(r=>(!industry||r.industry===industry)&&
-    (!search||[r.ts_code,r.name].some(v=>v.toLowerCase().includes(search.trim().toLowerCase())))),[rows,search,industry]);
-  const trend=id===TECHNICAL_IDS[0];
-  return <section className="panel strategy-view-enter" aria-live="polite">
-    <div className="section-kicker">TECHNICAL RESEARCH SCREEN / CLOSE SIGNAL</div>
-    <h2>{trend?"MA20/50 趋势观察":"短期超跌反转"} · {mode==="screen"?"选股结果":"收盘观察信号"}</h2>
-    <p className="note">研究预筛，非买入结论。使用120个已验证市场交易日、复权价格及当前非ST主板股票池；历史回测及次日可成交性尚未验收。</p>
-    {loading&&<p role="status">正在读取已计算结果…</p>}
-    {error&&<p role="alert">{error} <button type="button" onClick={()=>setReload(v=>v+1)}>重试</button></p>}
+  const industries=useMemo(()=>[...new Set(rows.map(r=>r.industry).filter((v):v is string=>!!v))].sort((a,b)=>a.localeCompare(b,"zh-CN")),[rows]);
+  const filtered=useMemo(()=>{
+    const needle=search.trim().toLocaleLowerCase();
+    const max=price===""?null:Number(price);
+    const result=rows.filter(r=>(!industry||r.industry===industry)&&(!watchOnly||watched.has(r.ts_code))&&
+      (max===null||r.price<=max)&&(!needle||[r.ts_code,r.name].some(v=>v.toLocaleLowerCase().includes(needle))));
+    if(order)result.sort((a,b)=>{const av=a[order],bv=b[order];if(av===null)return bv===null?0:1;if(bv===null)return -1;return ascending?av-bv:bv-av;});
+    return result;
+  },[rows,search,industry,price,watchOnly,watched,order,ascending]);
+  const trendCodes=filtered.slice(0,25).map(r=>r.ts_code);
+  const miniTrend=useMiniTrends(trendCodes,mini);
+  function sortBy(key:Key){if(order===key)setAscending(v=>!v);else{setOrder(key);setAscending(false);}setLimit(100);}
+  function reset(){setPrice("");setIndustry("");setWatchOnly(false);setSearch("");setOrder(null);setAscending(false);setLimit(100);}
+  function exportRows(){
+    const lines=[["证券代码","股票名称","所属行业",...columns.map(c=>c.label)].map(csvCell).join(","),...filtered.map(r=>[r.ts_code,r.name,r.industry,...columns.map(c=>r[c.key]===null?"":c.format==="amount"?r[c.key]!/1e8:c.format==="percent"?display(r,c):r[c.key])].map(csvCell).join(","))];
+    const url=URL.createObjectURL(new Blob(["\ufeff"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"}));
+    const a=document.createElement("a");a.href=url;a.download=id+"-"+(data?.trade_date??"")+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  return <div className="strategy-view-enter" aria-live="polite">
+    {loading&&<section className="panel market-panel"><p role="status">正在读取已计算结果…</p></section>}
+    {error&&<section className="panel notice-panel"><Empty title="技术策略结果暂不可用" detail={error} type="warning"/><button type="button" className="tool-button" onClick={()=>setReload(v=>v+1)}>重试</button></section>}
     {data&&<>
-      <p>行情日期：{data.trade_date} · 股票池 {data.coverage.eligible} 只 · 当日有记录 {data.coverage.observed_today} 只 · 历史覆盖可计算 {data.coverage.ready[id]} 只 · 命中 {rows.length} 只</p>
-      <p className="note">{trend?"MA20高于MA50、MA20五日上升、近五日回踩MA20±2%、收盘突破前日最高价。":"前日10日跌幅≤−10%、RSI14低于30、MA20乖离率低于−8%；当日收盘突破前日最高价且成交量高于前五日均量。"} 两者均要求20日平均成交额≥5000万元。</p>
-      <div className="filters">
-        <label>股票搜索 <input value={search} onChange={e=>{setSearch(e.target.value);setLimit(100);}} placeholder="代码或名称"/></label>
-        <label>行业 <select value={industry} onChange={e=>{setIndustry(e.target.value);setLimit(100);}}><option value="">全部</option>{industries.map(v=><option key={v} value={v}>{v}</option>)}</select></label>
+      <div className="source-note"><Database size={15}/><span>数据截止 {data.trade_date} · {data.sessions} 个已验证市场交易日 · 研究预筛，非买入结论；历史回测及次日可成交性尚未验收。</span></div>
+      <section className="netnet-parameter-panel" aria-label="即时筛选参数">
+        <div className="netnet-parameter-heading"><strong>即时筛选参数</strong><small>已计算命中 {count(rows.length)} 只</small></div>
+        <div className="netnet-parameter-controls">
+          <label className="screen-bound"><span>股价≤</span><input aria-label="最高价格" type="number" min="0" step="any" placeholder="不限" value={price} onChange={e=>{const v=e.target.value;if(v===""||(Number.isFinite(Number(v))&&Number(v)>=0)){setPrice(v);setLimit(100);}}}/><span>元</span></label>
+          <button type="button" className="tool-button" onClick={reset}>恢复默认</button>
+        </div>
+        <p className="note">{rules} 20日平均成交额≥5000万元。以上规则为已计算的固定条件；即时筛选仅缩小命中范围。</p>
+      </section>
+      <div className="stats-grid" aria-live="polite">
+        <div className="stat-card"><span><Layers size={16}/>筛选股票池</span><strong>{count(data.coverage.eligible)}</strong><small>当前非ST沪深主板</small></div>
+        <div className="stat-card"><span><ShieldCheck size={16}/>历史覆盖可计算</span><strong>{count(data.coverage.ready[id])}</strong><small>当日有记录 {count(data.coverage.observed_today)} 只</small></div>
+        <div className="stat-card"><span><BarChart3 size={16}/>满足策略条件</span><strong className="stat-green">{count(rows.length)}</strong><small>当前筛选 {count(filtered.length)} 只</small></div>
+        <div className="stat-card"><span><AlertTriangle size={16}/>尚不可计算</span><strong className="stat-orange">{count(data.coverage.eligible-data.coverage.ready[id])}</strong><small>股票池与可计算数量之差</small></div>
       </div>
-      {!filtered.length?<p>{rows.length?"当前条件下没有匹配股票。":"本交易日无满足全部条件的股票。"}</p>:
-      <div style={{overflowX:"auto"}}><table className="results-table"><thead><tr>
-        <th>股票</th><th>行业</th><th>收盘价</th><th>{trend?"MA20":"前日10日涨跌幅"}</th>
-        <th>{trend?"MA50":"前日RSI14"}</th><th>{trend?"均线强度":"前日MA20乖离"}</th><th>20日均成交额（亿元）</th>
-      </tr></thead><tbody>{filtered.slice(0,limit).map(r=><tr key={r.ts_code}>
-        <td><Link href={"/stocks/"+encodeURIComponent(r.ts_code)}>{r.name} {r.ts_code}</Link></td>
-        <td>{r.industry??"—"}</td><td>{fmt(r.price)}</td><td>{trend?fmt(r.ma20):pct(r.prior_return)}</td>
-        <td>{trend?fmt(r.ma50):fmt(r.prior_rsi)}</td><td>{pct(trend?r.score:r.prior_bias)}</td>
-        <td>{fmt(r.amount20_yuan===null?null:r.amount20_yuan/1e8)}</td>
-      </tr>)}</tbody></table></div>}
-      {filtered.length>limit&&<button type="button" className="filter-button" onClick={()=>setLimit(v=>v+100)}>显示更多（{filtered.length-limit}）</button>}
+      <section className="panel market-panel">
+        <div className="panel-heading"><div><div className="section-kicker">SCREENER RESULTS · TECHNICAL</div>
+          <h2>{name}{mode==="screen"?"筛选结果":"收盘观察信号"} <span className="count-badge">{filtered.length}</span></h2>
+          <p>共 {count(filtered.length)} 只 · 当前显示 {count(Math.min(limit,filtered.length))} 只<span className="filter-local-hint" style={{marginInlineStart:10,whiteSpace:"nowrap",verticalAlign:"middle"}}><Filter size={13}/> 即时筛选</span></p>
+        </div><Link className="inline-link" href={"/methodology?strategy="+encodeURIComponent(id)}>查看筛选口径 <ArrowUpRight size={15}/></Link></div>
+        <div className="filters">
+          <div className="tabs"><span className="tab active">策略命中</span></div>
+          <div className="filter-form">
+            <div className="stock-search"><div className="search-field"><Search size={16}/><input type="search" aria-label="搜索股票" autoComplete="off" placeholder="搜索名称 / 代码" value={search} onChange={e=>{setSearch(e.target.value);setLimit(100);}}/></div></div>
+            <div className="column-control" ref={advancedAnchor} onKeyDown={e=>{if(e.key==="Escape")setAdvanced(false);}}>
+              <button type="button" className="tool-button" aria-expanded={advanced} onClick={()=>{setAdvanced(v=>!v);setColumnMenu(false);}}><Filter size={14}/> 高级筛选{industry||watchOnly?" · "+(Number(!!industry)+Number(watchOnly)):""}</button>
+              {advanced&&<ToolbarFlyout anchor={advancedAnchor} onDismiss={()=>setAdvanced(false)} align="right" width={240}><div className="column-menu advanced-filter-menu"><label>所属行业<select aria-label="按行业筛选" value={industry} onChange={e=>{setIndustry(e.target.value);setLimit(100);}}><option value="">全部行业</option>{industries.map(i=><option key={i}>{i}</option>)}</select></label><label><input type="checkbox" checked={watchOnly} onChange={e=>{setWatchOnly(e.target.checked);setLimit(100);}}/>仅显示自选股</label><label><input type="checkbox" checked={mini} onChange={e=>setMini(e.target.checked)}/>近20日走势（前25只）</label><button type="button" className="tool-button" onClick={()=>{setIndustry("");setWatchOnly(false);setLimit(100);setAdvanced(false);}}>清空高级筛选</button></div></ToolbarFlyout>}
+            </div>
+            <div className="column-control" ref={columnAnchor} onKeyDown={e=>{if(e.key==="Escape")setColumnMenu(false);}}>
+              <button type="button" className="tool-button" aria-expanded={columnMenu} onClick={()=>{setColumnMenu(v=>!v);setAdvanced(false);}}><Settings2 size={14}/> 列设置 <ChevronDown size={12}/></button>
+              {columnMenu&&<ToolbarFlyout anchor={columnAnchor} onDismiss={()=>setColumnMenu(false)} align="right" width={240}><div className="column-menu">{available.map(c=><label key={c.key}><input type="checkbox" checked={!hidden.includes(c.key)} onChange={e=>setHidden(prev=>e.target.checked?prev.filter(k=>k!==c.key):[...prev,c.key])}/>{c.label}</label>)}<button type="button" className="tool-button" onClick={()=>{setHidden([]);setColumnMenu(false);}}>恢复默认</button></div></ToolbarFlyout>}
+            </div>
+            <CompareToolbar codes={codes} clear={clear}/>
+            <button type="button" className="tool-button" disabled={!filtered.length} onClick={exportRows}><Download size={14}/> 导出 CSV</button>
+          </div>
+        </div>
+        {mini&&miniTrend.error&&<div className="stock-search-feedback" role="status">近期走势暂不可用</div>}
+        <div className="screener-result-region">
+          <div className="table-scroll"><table className="results-table resizable-results" style={{minWidth:280+(mini?105:0)+columns.reduce((n,c)=>n+(c.key==="amount20_yuan"?160:105),0)}}>
+            <colgroup><col style={{width:180}}/>{columns.map(c=><col key={c.key} style={{width:c.key==="amount20_yuan"?160:105}}/>)}{mini&&<col style={{width:105}}/>}<col style={{width:100}}/></colgroup>
+            <thead><tr><th className="security-col">股票 / 行业</th>{columns.map(c=><th key={c.key} className="numeric-col" aria-sort={order===c.key?(ascending?"ascending":"descending"):undefined}><button type="button" className="sort-heading" onClick={()=>sortBy(c.key)}>{c.label}<ArrowUpDown size={12} className={order===c.key?"sort-active":""}/></button></th>)}{mini&&<th>近20日走势</th>}<th aria-label="研究操作">操作</th></tr></thead>
+            <tbody>{filtered.slice(0,limit).map(r=><tr key={r.ts_code}><td className="security-col"><div className="v4-security-compare"><CompareCheckbox code={r.ts_code} name={r.name} codes={codes} toggle={toggle}/><div><Link className="stock-name" href={"/stocks/"+encodeURIComponent(r.ts_code)}>{r.name}<ArrowUpRight size={13}/></Link><div className="stock-meta">{r.ts_code} · {r.industry||"行业待补充"}</div></div></div></td>
+              {columns.map(c=><td key={c.key} className="number numeric-col">{display(r,c)}</td>)}
+              {mini&&<td>{miniTrend.loading&&trendCodes.includes(r.ts_code)?<span className="muted">…</span>:<MiniTrend points={miniTrend.trends[r.ts_code]}/>}</td>}
+              <td><div className="row-actions"><WatchButton stock={r}/><PreviewButton stock={r}/><Link aria-label={"查看"+r.name} href={"/stocks/"+encodeURIComponent(r.ts_code)}><ArrowRight size={16}/></Link></div></td></tr>)}</tbody>
+          </table></div>
+          {!filtered.length&&<Empty title={rows.length?"暂无符合筛选条件的股票":"本交易日无满足全部条件的股票"} detail={rows.length?"可调整即时筛选条件。":"当前策略已计算完成，未产生候选。"} />}
+          {filtered.length>limit&&<button type="button" className="filter-button screener-load-more" onClick={()=>setLimit(v=>v+100)}>再显示100条（已显示{Math.min(limit,filtered.length)} / {filtered.length}）</button>}
+        </div>
+      </section>
     </>}
-  </section>;
+  </div>;
 }
