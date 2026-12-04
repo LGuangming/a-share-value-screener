@@ -329,7 +329,7 @@ def validate_operation_targets(targets):
     if not isinstance(targets,dict) or len(targets)>16:
         raise ValueError("Invalid operation targets")
     for alias,spec in targets.items():
-        if not isinstance(alias,str) or not PROFILE.fullmatch(alias) or not isinstance(spec,dict) or set(spec)!={"root","operations"}:
+        if not isinstance(alias,str) or not PROFILE.fullmatch(alias) or not isinstance(spec,dict) or not {"root","operations"}<=set(spec) or set(spec)-{"root","operations","commands"}:
             raise ValueError("Invalid operation target")
         root=local_path(spec["root"])
         if root==OPERATION_ROOT or not root.is_relative_to(OPERATION_ROOT):
@@ -337,13 +337,18 @@ def validate_operation_targets(targets):
         ops=spec["operations"]
         if not isinstance(ops,list) or not ops or any(not isinstance(x,str) or x not in OPERATION_NAMES for x in ops) or len(set(ops))!=len(ops):
             raise ValueError("Invalid target operations")
+        commands=spec.get("commands",[])
+        if not isinstance(commands,list) or len(commands)>16 or any(not isinstance(x,str) or not PROFILE.fullmatch(x) for x in commands) or len(set(commands))!=len(commands):
+            raise ValueError("Invalid command aliases")
+        if ("run_command" in ops)!=bool(commands):raise ValueError("Commands require explicit aliases")
 
 def operation_allowed(doc,cfg):
     validate_operation(doc)
     spec=cfg.get("operation_targets",{}).get(doc["target"])
     if not spec or doc["operation"] not in spec["operations"]:return False
     if doc["operation"]=="workflow":
-        return all(step["operation"] in spec["operations"] for step in doc["steps"])
+        return all(operation_allowed({**step,"schema":SCHEMA,"task":"operate","target":doc["target"]},cfg) for step in doc["steps"])
+    if doc["operation"]=="run_command":return doc["command"] in spec.get("commands",[])
     return True
 
 def bounded_json(path):
