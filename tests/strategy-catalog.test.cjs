@@ -50,3 +50,11 @@ test("production homepage still labels the running Net-Net strategy",()=>{
   assert.match(file("components/strategy-switch.tsx"),/selected\.status === "live" && selected\.id === "netnet_v1"/);
   assert.match(file("app/backtest/page.tsx"),/暂无已发布的历史回测绩效/);
 });
+
+test("technical daily display status is driven by verified publication rather than backtest status",()=>{
+  assert.match(file("components/strategy-switch.tsx"),/isTechnicalId\(selected.id\)&&!technicalReady\?"每日筛选待更新"/);
+  assert.match(file("app/page.tsx"),/technical\?\.state==="ready"/);
+  assert.match(file("app/strategies/page.tsx"),/counts.has\(s.id\)\?"每日筛选运行中":"每日筛选待更新"/);
+  assert.match(file("components/technical-screen.tsx"),/当前不是零候选/);
+  assert.match(file("components/strategy-switch.tsx"),/UnpublishedStrategyScreen/);
+});

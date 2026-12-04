@@ -3,7 +3,7 @@
 import Link from "next/link";
 import {useEffect,useState} from "react";
 import {ArrowUpRight,Database} from "lucide-react";
-import {findStrategy,strategies,strategyStatusLabel,requirementLabels} from "@/lib/strategies";
+import {findStrategy,strategies,requirementLabels} from "@/lib/strategies";
 import BacktestConfig from "@/components/backtest-config";
 
 export default function BacktestStrategyPanel({initialId}:{initialId:string}){
@@ -34,7 +34,7 @@ export default function BacktestStrategyPanel({initialId}:{initialId:string}){
       <span>{active.family} · v{active.version}</span>
       <h3>{active.name}</h3>
       <p>{active.description}</p>
-      <div>状态：<strong>{strategyStatusLabel[active.status]}</strong></div>
+      <div>历史回测状态：<strong>结果待正式发布</strong></div>
       <Link className="inline-link" href={"/strategies/"+encodeURIComponent(active.id)}>查看策略参数 <ArrowUpRight size={14}/></Link>
     </div>
     <BacktestConfig strategy={active}/>

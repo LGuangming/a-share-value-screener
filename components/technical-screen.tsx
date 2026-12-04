@@ -136,3 +136,25 @@ export default function TechnicalScreen({id,mode}:{id:TechnicalId;mode:"screen"|
     </>}
   </div>;
 }
+
+/** A registered strategy without published data uses the same workspace. */
+export function UnpublishedStrategyScreen({mode}:{mode:"screen"|"signals"}){
+  return <div className="strategy-view-enter" aria-live="polite">
+    <div className="source-note"><Database size={15}/><span>质量动量多因子尚未接入每日计算与结果发布。</span></div>
+    <section className="netnet-parameter-panel" aria-label="即时筛选参数">
+      <div className="netnet-parameter-heading"><strong>即时筛选参数</strong><small>等待结果发布</small></div>
+      <div className="netnet-parameter-controls"><label className="screen-bound"><span>股价≤</span><input aria-label="最高价格" type="number" placeholder="不限" disabled/><span>元</span></label><button type="button" className="tool-button" disabled>恢复默认</button></div>
+      <p className="note">盈利质量、现金流、估值及价格动量；计算口径与发布条件尚待实现。</p>
+    </section>
+    <div className="stats-grid">{["筛选股票池","历史覆盖可计算","满足策略条件","尚不可计算"].map(label=><div className="stat-card" key={label}><span>{label}</span><strong>—</strong><small>待计算</small></div>)}</div>
+    <section className="panel market-panel">
+      <div className="panel-heading"><div><div className="section-kicker">SCREENER RESULTS · QUALITY MOMENTUM</div><h2>质量动量多因子{mode==="screen"?"筛选结果":"收盘观察信号"}</h2><p>尚未发布 · 候选数未知</p></div><Link className="inline-link" href="/methodology?strategy=quality_momentum_v0">查看筛选口径 <ArrowUpRight size={15}/></Link></div>
+      <div className="filters"><div className="tabs"><span className="tab active">策略命中</span></div><div className="filter-form">
+        <div className="stock-search"><div className="search-field"><Search size={16}/><input type="search" aria-label="搜索股票" placeholder="搜索名称 / 代码" disabled/></div></div>
+        <button type="button" className="tool-button" disabled><Filter size={14}/> 高级筛选</button><button type="button" className="tool-button" disabled><Settings2 size={14}/> 列设置</button><button type="button" className="tool-button" disabled><Download size={14}/> 导出 CSV</button>
+      </div></div>
+      <div className="table-scroll"><table className="results-table resizable-results"><thead><tr>{["股票 / 行业","收盘价","盈利质量","估值因子","价格动量","综合评分","操作"].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody/></table></div>
+      <Empty title="尚未发布质量动量多因子结果" detail="计算器及数据校验接入后展示真实每日候选；当前不是零候选。"/>
+    </section>
+  </div>;
+}
