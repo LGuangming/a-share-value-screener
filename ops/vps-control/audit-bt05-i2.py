@@ -41,16 +41,17 @@ def main():
                 require(name in refs,"missing checkpoint")
                 cp=read(ROOT/name)["body"]
                 records={k:dict(zip(cp["sessions"],cp["records"][k])) for k in st}
+                # Scan the month once; at most opening holdings plus all monthly fills.
+                codes=sorted({c for s in st.values() for c in s["hold"]}|{f["ts_code"] for k in st for r in records[k].values() for f in r["fills"]})
+                market=defaultdict(dict)
+                if codes:
+                    for row in db.execute("""SELECT trade_date,ts_code,open,"close",vol,up_limit,down_limit,limits_valid,ohlcv_valid,suspend_event_count
+                         FROM read_parquet(?,hive_partitioning=false) WHERE trade_date BETWEEN ? AND ? AND ts_code IN (SELECT unnest(?::VARCHAR[]))""",[mp,days[0],days[-1],codes]).fetchall():
+                        market[row[0]][row[1]]=row[2:]
                 for day in days:
                     ds=day.isoformat()
                     if ds<run["start"] or ds>run["end"]:continue
-                    # Only codes required by holdings and today's recorded orders.
-                    codes=sorted({c for k,s in st.items() for c in s["hold"]}|{f["ts_code"] for k in st for f in records[k][ds]["fills"]})
-                    rows={}
-                    if codes:
-                        for row in db.execute("""SELECT ts_code,open,"close",vol,up_limit,down_limit,limits_valid,ohlcv_valid,suspend_event_count
-                         FROM read_parquet(?,hive_partitioning=false) WHERE trade_date=? AND ts_code IN (SELECT unnest(?::VARCHAR[]))""",[mp,day,codes]).fetchall():
-                            rows[row[0]]=row[1:]
+                    rows=market.get(day,{})
                     def reason(c,side):
                         b=rows.get(c)
                         if b is None:return "missing_market_bar"
