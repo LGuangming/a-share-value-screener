@@ -270,6 +270,7 @@ def validate_plans(cfg):
         periodic="interval_seconds" in p
         if periodic and (type(p["interval_seconds"]) is not int or not 900<=p["interval_seconds"]<=86400):
             raise ValueError("Invalid maintenance interval")
+        if "run_plan" not in cfg["operation_targets"][p["target"]]["operations"]:raise ValueError("Plan execution not enabled")
         budget=0
         for step in steps:
             if not isinstance(step,dict) or set(step)&{"schema","task","target"} or step.get("operation") not in (bridge.PERIODIC_PLAN_OPS if periodic else bridge.PLAN_OPS):
@@ -280,8 +281,10 @@ def validate_plans(cfg):
                 budget+=spec["timeout_seconds"]*spec.get("max_attempts",1)+6
         if budget>300:raise ValueError("Plan command budget exceeds worker allowance")
 
-def plan_digest(plan):
-    return hashlib.sha256(bridge.dump(plan).encode()).hexdigest()
+def plan_digest(plan,cfg):
+    # Bind authorized root/operations and command specifications as well as steps.
+    commands={step["command"]:cfg["profiles"][step["command"]] for step in plan["steps"] if step["operation"]=="run_command"}
+    return hashlib.sha256(bridge.dump({"plan":plan,"target":cfg["operation_targets"][plan["target"]],"commands":commands}).encode()).hexdigest()
 
 def plan_receipt(name):
     return bridge.SPOOL/"operations"/"results"/("plan-"+name+".json")
@@ -291,7 +294,7 @@ def plan_status(doc,cfg):
     if plan is None or plan["target"]!=doc["target"]:return {"status":"rejected","reason":"plan_not_enabled"}
     try:r=bridge.bounded_json(plan_receipt(doc["plan"]))
     except FileNotFoundError:return {"status":"failed","reason":"plan_not_run"}
-    if r.get("plan_sha256")!=plan_digest(plan) or r.get("plan")!=doc["plan"] or r.get("target")!=doc["target"]:
+    if r.get("plan_sha256")!=plan_digest(plan,cfg) or r.get("plan")!=doc["plan"] or r.get("target")!=doc["target"]:
         return {"status":"rejected","reason":"plan_changed"}
     fields=("steps_completed","steps_total","verified_steps","repair_steps","started_unix","finished_unix","next_due_unix","failed_operation","plan_sha256","reason")
     return {"status":"completed","plan_state":r["status"],**{k:r[k] for k in fields if k in r}}
@@ -300,7 +303,7 @@ def execute_plan(doc,cfg,dest,identity,old=None):
     plan=cfg.get("plans",{}).get(doc["plan"])
     if not bridge.operation_allowed(doc,cfg) or plan is None or plan["target"]!=doc["target"]:
         return {"status":"rejected","reason":"plan_not_enabled"}
-    digest=plan_digest(plan)
+    digest=plan_digest(plan,cfg)
     if old and old.get("plan_sha256",digest)!=digest:
         return {"status":"rejected","reason":"plan_changed"}
     steps=plan["steps"]
@@ -341,7 +344,7 @@ def run_due_plan(cfg,now=None):
         dest=plan_receipt(name)
         old=bridge.bounded_json(dest) if dest.exists() else None
         identity={"schema":"ashare-periodic-plan-v1","plan":name,"target":plan["target"]}
-        if old and (any(old.get(k)!=v for k,v in identity.items()) or old.get("plan_sha256")!=plan_digest(plan)):
+        if old and (any(old.get(k)!=v for k,v in identity.items()) or old.get("plan_sha256")!=plan_digest(plan,cfg)):
             continue  # configuration drift: do not start/replay changed plan
         if old and old.get("status") not in ("running","completed","failed","timeout","rejected","interrupted_unknown_do_not_retry"):
             continue
@@ -354,7 +357,7 @@ def run_due_plan(cfg,now=None):
     resume=old if old and old["status"]=="running" else None
     result=execute_plan(doc,cfg,dest,identity,resume)
     finished=int(time.time())
-    store(dest,{**identity,"plan_sha256":plan_digest(plan),**result,"next_due_unix":finished+plan["interval_seconds"]})
+    store(dest,{**identity,"plan_sha256":plan_digest(plan,cfg),**result,"next_due_unix":finished+plan["interval_seconds"]})
     return True
 
 def workflow(req,cfg,dest,identity,old=None):
