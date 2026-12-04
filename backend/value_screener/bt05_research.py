@@ -21,6 +21,8 @@ from .backtest_engine import Bar, BacktestConfig
 from .bt05_portfolio import Portfolio,FeePeriod,FeeSchedule
 from . import bt05_actions
 from .bt05_actions import Actions
+from . import bt05_delistings
+from .bt05_delistings import Delistings
 from .technical_strategies import TREND,REVERSAL,MAINBOARD
 from .technical_research import sha256,write_new
 
@@ -170,6 +172,8 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
     action_path=getattr(args,'actions',None)
     opt=getattr(args,"provider_candidate_sha256",None)
     actions,action_hash=Actions.load(action_path,sessions,args.start,args.end,opt)
+    delisting_path=getattr(args,"delistings",None)
+    delistings,delisting_hash=Delistings.load(delisting_path,sessions,args.start,args.end)
     action_policy=("explicit_net_cash_and_integer_shares_only" if action_path else "factor_gate_only")
     if opt is not None:
         candidate=bt05_actions.provider_document(action_path,opt)
@@ -197,13 +201,16 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
             "start":args.start.isoformat(),"end":args.end.isoformat(),"config":asdict(cfg),"strategies":list(selected),
             "fee_periods":fees.record(),"fee_input_sha256":fee_hash,
             "action_input_sha256":action_hash,"action_policy":action_policy,
+            "delisting_input_sha256":delisting_hash,"delisting_policy":bt05_delistings.POLICY if delisting_hash else None,
             "code_sha256":{Path(p).name:sha256(Path(p)) for p in
-                (__file__,bt05_portfolio.__file__,bt05_actions.__file__,bt04.__file__,backtest_engine.__file__,technical_strategies.__file__,technical_research.__file__)},
+                (__file__,bt05_portfolio.__file__,bt05_actions.__file__,bt04.__file__,backtest_engine.__file__,technical_strategies.__file__,technical_research.__file__,bt05_delistings.__file__)},
             "limitations":["provisional_historical_universe_and_tradeability","operator_fee_assumptions_not_certified",
               "unsupported_or_unreconciled_corporate_action_blocks_execution","net_dividend_assumptions_not_certified",
               "no_rights_fractional_shares_or_delisting_accounting",
               "delayed_share_whole_position_liquidation_deferred_until_listing",
               "no_independent_calendar_certification"]}
+        if delisting_hash:
+            contract['limitations'].append('partial_delisting_event_coverage_zero_recovery_stress_not_fair_value')
         if opt is not None:
             contract["limitations"].append("provider_dividends_not_independently_reviewed")
         rid=identity(contract);manifest=out/"run.json";record={"run_id":rid,**contract}
@@ -216,7 +223,7 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
         for i,(rel,days) in enumerate(groups):
             selected_days=[d for d in days if d<=args.end]
             if selected_days:months.setdefault(selected_days[0].strftime("%Y-%m"),[]).append((i,selected_days))
-        portfolios={k:Portfolio(cfg,fees,actions) for k in selected}
+        portfolios={k:Portfolio(cfg,fees,actions,delistings) for k in selected}
         ages={};previous_hash=None;completed=0;rows_seen=0;checkpoint_refs=[]
         for month,parts in months.items():
             marker=out/f"month-{month}.json"
@@ -227,7 +234,7 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
                 if body["month"]!=month or body["sessions"]!=[d.isoformat() for d in exec_days]:
                     raise ValueError("Checkpoint period mismatch")
                 ages=dict(body["ages"])
-                portfolios={k:Portfolio.restore(cfg,fees,body["portfolios"][k],actions) for k in selected}
+                portfolios={k:Portfolio.restore(cfg,fees,body["portfolios"][k],actions,delistings) for k in selected}
                 rows_seen=body["rows_seen"]
                 if any(p.index+1!=completed+len(exec_days) for p in portfolios.values()):
                     raise ValueError("Checkpoint session count mismatch")
@@ -257,7 +264,7 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
         if completed!=len(expected_days) or completed<2:raise ValueError("Execution session coverage mismatch")
         _,_,checked=bt04.receipts(db,market,security,sessions)
         if (checked!=inputs or sha256(args.calendar)!=source["calendar_sha256"] or (args.fees and sha256(args.fees)!=fee_hash)
-                or (action_path and sha256(action_path)!=action_hash) or sha256(signals/"run.json")!=source_hash or sha256(signals/"summary.json")!=summary_hash):
+                or (action_path and sha256(action_path)!=action_hash) or (delisting_path and sha256(delisting_path)!=delisting_hash) or sha256(signals/"run.json")!=source_hash or sha256(signals/"summary.json")!=summary_hash):
             raise ValueError("Source inputs changed during execution")
         for sh in hashes:
             n=sh["shard"]
@@ -271,6 +278,8 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
             summary["action_policy"]=action_policy
             summary["provider_candidate_sha256"]=opt
             summary["withholding_assumption"]=candidate["withholding_assumption"]
+        summary["delisting_policy"]=contract["delisting_policy"]
+        summary["delisting_input_sha256"]=delisting_hash
         dest=out/"summary.json"
         if dest.exists():
             if bt04.json_file(dest)!=summary:raise ValueError("BT05 summary differs")
@@ -288,6 +297,7 @@ def main():
     p.add_argument("--config",type=Path)
     p.add_argument("--fees",type=Path)
     p.add_argument("--actions",type=Path)
+    p.add_argument("--delistings",type=Path,help="Explicit event evidence for zero recovery stress only")
     p.add_argument("--provider-candidate-sha256",help="Explicit unreviewed provider cash-only research mode")
     p.add_argument("--strategies",nargs="+",choices=STRATEGIES)
     run(p.parse_args())
