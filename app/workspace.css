@@ -134,3 +134,12 @@ html[data-theme=dark] .compare-strategy-chip[data-strategy="netnet_v1"]{--chip-c
 html[data-theme=dark] .compare-strategy-chip[data-strategy="ma_trend_research_v0"]{--chip-color:#a9d0ff;--chip-bg:#243e60}
 html[data-theme=dark] .compare-strategy-chip[data-strategy="oversold_reversion_v0"]{--chip-color:#a1e0c0;--chip-bg:#23483a}
 html[data-theme=dark] .compare-strategy-chip[data-strategy="quality_momentum_v0"]{--chip-color:#dac1fb;--chip-bg:#49345e}
+
+/* Market range selection: user-facing dates, independent of archive layout. */
+.chart-period-form{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.chart-period-form label{display:flex;align-items:center;gap:4px;color:var(--muted);font-size:11px}
+.chart-period-form input{box-sizing:border-box;min-width:0;width:132px;height:30px;padding:4px 6px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--ink);font:inherit;color-scheme:light}
+html[data-theme=dark] .chart-period-form input{color-scheme:dark}
+.chart-period-form input:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.chart-toolbar .chart-period-form button{border-color:var(--border)}
+@media(max-width:700px){.chart-period-form{flex-basis:100%;gap:5px}.chart-period-form input{width:125px}}
