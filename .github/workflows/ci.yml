@@ -35,6 +35,9 @@ jobs:
           python3 -m unittest discover -s tests -p test_workflow_retirement.py -v
           python3 -m unittest discover -s ops/vps-control -p 'test_*.py' -v
           for script in ops/vps-control/*.sh; do bash -n "$script"; done
+          bash -n ops/vps-control/profiles/bt05-h1-v5-baseline
+          python3 -m py_compile ops/vps-control/release_*.py ops/vps-control/h1_v5_runner.py ops/vps-control/worker.py ops/vps-control/audit-bt05-i1.py ops/vps-control/audit-bt05-i2.py ops/vps-control/run-bt05-i4-v1.py
+          python3 scripts/fin18_b_baostock_probe.py --self-test
       - name: Classify changed paths
         id: scope
         run: python3 tests/ci_scope.py
@@ -136,6 +139,7 @@ jobs:
           python -m unittest discover -s backend/tests -p test_backtest_financial_daily.py -v
           python -m unittest discover -s backend/tests -p test_backtest_security_evidence.py -v
           TEST_BACKTEST_COMPOSE=1 python -m unittest discover -s backend/tests -p test_backtest_compose.py -v
+          python -m unittest discover -s backend/tests -p 'test_bt05*.py' -v
   next-build:
     needs: scope
     if: needs.scope.outputs.web == 'true'
