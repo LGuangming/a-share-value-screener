@@ -724,8 +724,15 @@ def advance_pipeline(path,old,cfg):
         raise ValueError("Invalid pipeline checkpoint")
     current=pipeline_spec(cfg,old["pipeline"])
     if current!=spec:
-        # Do not dispatch another step after authorization changes. An already
-        # dispatched child may finish independently; do not cancel or replay it.
+        # Keep the lane reserved until any previously published child reaches
+        # a terminal receipt. Never publish a new job after authorization drift.
+        child=old.get("pipeline_child")
+        if child is not None:
+            if idx>=len(spec) or child!=pipeline_child(old,idx,spec[idx]):raise ValueError("Pipeline child identity changed")
+            request=spool_path(child["lane"],"requests",child["issue_id"])
+            if request.exists():
+                result=queue_result(child)
+                if result is None or result["status"]=="running":return False
         pipeline_finish(path,old,"rejected","pipeline_changed");return True
     if idx==len(spec):
         pipeline_finish(path,old,"completed");return True
