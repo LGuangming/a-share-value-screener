@@ -69,6 +69,11 @@ for record in manifest["debian_packages"]:
         digest, relative = line.split(maxsplit=1)
         assert hashlib.md5(Path("/" + relative).read_bytes()).hexdigest() == digest, relative
     print("PASS: package payload", package, record["version"], record["sha256"])
+import ssl
+assert ssl.OPENSSL_VERSION_INFO[:3] == (3, 5, 10), ssl.OPENSSL_VERSION
+assert "Version: 3.5.10-1~deb13u1" in (status / "libssl3t64").read_text().splitlines()
+assert ssl.create_default_context().get_ca_certs()
+print("PASS: fixed OpenSSL runtime", ssl.OPENSSL_VERSION)
 for package in manifest["runtime_base_supplied"]:
     assert (status / package).is_file(), package
     print("Runtime base metadata:", (status / package).read_text().splitlines())

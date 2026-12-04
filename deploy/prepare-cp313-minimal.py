@@ -129,9 +129,12 @@ assert len(locked) == len(lock["packages"]) == 7
 if set(locked) != packages - base_packages:
     raise RuntimeError(f"Native package closure changed: extra={sorted(packages - base_packages - set(locked))}, missing={sorted(set(locked) - packages)}")
 for package in sorted(packages - base_packages):
-    version = run("dpkg-query", "-W", "-f=${Version}", package)
-    if version != locked[package]["version"]:
-        raise RuntimeError(f"Locked builder version changed: {package}: {version}")
+    builder_version = run("dpkg-query", "-W", "-f=${Version}", package)
+    if builder_version != locked[package].get("builder_version", locked[package]["version"]):
+        raise RuntimeError(f"Locked builder version changed: {package}: {builder_version}")
+    # The pinned builder is used for ELF closure discovery; the final image
+    # uses the independently hash-locked security update of the same SONAME.
+    version = locked[package]["version"]
     # Record the official signed-index hash and verify the downloaded bytes.
     index = run("apt-cache", "show", f"{package}:amd64={version}")
     hashes = set(re.findall(r"^SHA256: ([a-f0-9]{64})$", index, re.M))
