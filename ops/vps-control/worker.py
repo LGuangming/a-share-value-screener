@@ -69,6 +69,20 @@ def execute_operation(doc,cfg):
     spec=cfg["operation_targets"][doc["target"]]
     root=bridge.local_path(spec["root"])
     if doc["operation"]=="run_command":return run_command(doc,cfg,root)
+    if doc["operation"]=="repair_directories":
+        changed=0
+        for index,item in enumerate(doc["directories"]):
+            result=execute_operation({**item,"schema":bridge.SCHEMA,"task":"operate","target":doc["target"],"operation":"ensure_directory"},cfg)
+            if result["status"]!="completed":
+                return {**result,"directories_checked":index+1,"directories_changed":changed}
+            changed+=int(result["changed"])
+        return {"status":"completed","directories_checked":len(doc["directories"]),"directories_changed":changed,"changed":bool(changed)}
+    if doc["operation"] in ("stat","list") or doc["task"]=="inspect":
+        result=bridge.inspect_request(doc,{"inspect_targets":{doc["target"]:{"root":str(root),"operations":[doc["operation"]]}}})
+        if result["status"]=="unavailable":
+            return {"status":"failed","reason":result["reason"] if result["reason"] in ("not_found","permission_denied") else "unsafe_path"}
+        if result["status"]=="rejected":return {"status":"rejected","reason":"unsafe_path"}
+        return result
     parts=bridge.inspect_relative(doc["relative"])
     if doc["operation"] not in bridge.DIR_OPERATIONS:return file_operation(doc,root,parts)
     requested=bridge.OPERATION_MODES[doc["mode"]]
