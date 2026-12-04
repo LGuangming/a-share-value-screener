@@ -111,12 +111,12 @@
   },
   {
     "id": "quality_momentum_v0",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "name": "质量动量多因子",
     "family": "基本面量化",
-    "status": "planned",
+    "status": "research",
     "description": "结合盈利质量、现金流、估值和价格动量构建多因子筛选。",
-    "universe": "沪深主板（拟）",
+    "universe": "当前非ST沪深主板，排除金融行业，上市至少120个市场交易日",
     "requirements": [
       "daily_ohlcv",
       "adj_factor",
@@ -135,6 +135,6 @@
         "max": 60
       }
     ],
-    "notes": "计划开发，尚未发布每日筛选结果。"
+    "notes": "每日研究预筛：四因子等权百分位排名、前20%、盈利现金流与60日复权动量为正，20日平均成交额≥5000万元；可比财报期，严格早于筛选日披露；历史回测及成交验收独立。"
   }
 ]
