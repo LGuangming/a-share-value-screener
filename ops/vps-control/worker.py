@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import signal
+import selectors
+import uuid
 import subprocess
 import sys
 import time
@@ -23,10 +25,18 @@ def config(path,lane):
         raise ValueError("Invalid local worker config")
     if not isinstance(d["profiles"],dict) or len(d["profiles"])>16:raise ValueError("Invalid profiles")
     if lane=="operations":
-        if d["profiles"]:raise ValueError("Operations lane forbids fixed executable profiles")
         bridge.validate_operation_targets(d["operation_targets"])
+        if any(name not in d["profiles"] for target in d["operation_targets"].values() for name in target.get("commands",[])):
+            raise ValueError("Unregistered command alias")
     for k,v in d["profiles"].items():
-        if not bridge.PROFILE.fullmatch(k) or set(v)!={"script","timeout_seconds"} or type(v["timeout_seconds"]) is not int or not 1<=v["timeout_seconds"]<=7200:
+        fields={"script","timeout_seconds"}
+        if lane=="operations":
+            if not fields<=set(v) or set(v)-fields-{"retry_exit_codes","max_attempts"}:raise ValueError("Invalid command profile")
+            attempts=v.get("max_attempts",1);codes=v.get("retry_exit_codes",[])
+            if type(attempts) is not int or not 1<=attempts<=3 or not isinstance(codes,list) or len(codes)>8 or any(type(code) is not int or not 1<=code<=125 for code in codes) or (attempts>1 and not codes):
+                raise ValueError("Invalid retry policy")
+        elif set(v)!=fields:raise ValueError("Invalid local worker profile")
+        if not bridge.PROFILE.fullmatch(k) or type(v["timeout_seconds"]) is not int or not 1<=v["timeout_seconds"]<=7200:
             raise ValueError("Invalid local worker profile")
         allowed=Path("/opt/ashare-control/profiles")
         script=bridge.trusted_file(v["script"],True)
@@ -58,7 +68,9 @@ def execute_operation(doc,cfg):
         return {"status":"rejected","reason":"not_enabled"}
     spec=cfg["operation_targets"][doc["target"]]
     root=bridge.local_path(spec["root"])
+    if doc["operation"]=="run_command":return run_command(doc,cfg,root)
     parts=bridge.inspect_relative(doc["relative"])
+    if doc["operation"] not in bridge.DIR_OPERATIONS:return file_operation(doc,root,parts)
     requested=bridge.OPERATION_MODES[doc["mode"]]
     started=time.monotonic()
     parent=None;child=None
@@ -68,7 +80,7 @@ def execute_operation(doc,cfg):
         parent=bridge.open_local(root.joinpath(*parts[:-1]),True)
         flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_NONBLOCK
         created=False
-        if doc["operation"]=="mkdir":
+        if doc["operation"] in ("mkdir","ensure_directory"):
             try:
                 os.mkdir(parts[-1],requested,dir_fd=parent)
                 created=True
@@ -99,6 +111,139 @@ def execute_operation(doc,cfg):
     finally:
         if child is not None:os.close(child)
         if parent is not None:os.close(parent)
+
+def log_evidence(raw):
+    counts={}
+    last=None
+    for line in raw.decode("utf-8",errors="replace").splitlines():
+        for name,pattern in bridge.INSPECT_SIGNATURES.items():
+            if re.search(pattern,line,re.IGNORECASE):
+                counts[name]=counts.get(name,0)+1;last=name
+    return {"bytes_examined":len(raw),"signatures":counts,"last_signature":last}
+
+def file_operation(doc,root,parts):
+    parent=None;fd=None;tmp=None
+    try:
+        op=doc["operation"]
+        if op=="write_note":
+            parent=bridge.open_local(root.joinpath(*parts[:-1]),True)
+            name=parts[-1];raw=doc["text"].encode()
+            # Publish a new immutable-by-protocol note; never overwrite an existing file.
+            tmp=".br04-"+uuid.uuid4().hex
+            fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=parent)
+            with os.fdopen(fd,"wb") as handle:
+                fd=None;handle.write(raw);handle.flush();os.fsync(handle.fileno())
+            try:
+                os.link(tmp,name,src_dir_fd=parent,dst_dir_fd=parent,follow_symlinks=False)
+                os.fsync(parent)
+                return {"status":"completed","changed":True,"size_bytes":len(raw)}
+            except FileExistsError:
+                fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+                st=os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.geteuid() or st.st_nlink!=1:
+                    return {"status":"rejected","reason":"unsafe_path"}
+                if os.read(fd,513)!=raw:return {"status":"rejected","reason":"content_mismatch"}
+                return {"status":"completed","changed":False,"size_bytes":len(raw)}
+        if op not in ("hash_file","log_summary"):return {"status":"rejected","reason":"not_enabled"}
+        path=root.joinpath(*parts)
+        if op=="log_summary" and path.suffix.lower() not in (".log",".txt",".err",".out"):
+            return {"status":"rejected","reason":"unsafe_path"}
+        fd=bridge.open_local(path)
+        with os.fdopen(fd,"rb") as handle:
+            fd=None;st=os.fstat(handle.fileno())
+            if st.st_nlink!=1:return {"status":"rejected","reason":"unsafe_path"}
+            if op=="log_summary":
+                handle.seek(max(0,st.st_size-65536))
+                return {"status":"completed",**log_evidence(handle.read(65536))}
+            if st.st_size>64*1024*1024:return {"status":"rejected","reason":"oversized"}
+            h=hashlib.sha256();size=0
+            while True:
+                chunk=handle.read(1024*1024)
+                if not chunk:break
+                size+=len(chunk)
+                if size>64*1024*1024:return {"status":"rejected","reason":"oversized"}
+                h.update(chunk)
+            after=os.fstat(handle.fileno())
+            if (st.st_size,st.st_mtime_ns,st.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):
+                return {"status":"failed","reason":"unsafe_path"}
+            return {"status":"completed","sha256":h.hexdigest(),"size_bytes":size}
+    except FileNotFoundError:return {"status":"failed","reason":"not_found"}
+    except PermissionError:return {"status":"failed","reason":"permission_denied"}
+    except (ValueError,OSError):return {"status":"failed","reason":"unsafe_path"}
+    finally:
+        if fd is not None:os.close(fd)
+        if parent is not None:
+            if tmp is not None:
+                try:os.unlink(tmp,dir_fd=parent)
+                except FileNotFoundError:pass
+            os.close(parent)
+
+def command_once(spec,root):
+    script=bridge.trusted_file(spec["script"],True)
+    # Root-owned allowlisted wrapper only; no remote args, shell or inherited environment.
+    rootfd=bridge.open_local(root,True)
+    os.close(rootfd)
+    start=time.monotonic();deadline=start+spec["timeout_seconds"]
+    tail=bytearray()
+    proc=subprocess.Popen([str(script)],cwd=str(root),env={"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","ASHARE_RESEARCH_WORK":str(root)},
+                          stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True)
+    timed_out=False
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(proc.stdout,selectors.EVENT_READ)
+            while sel.get_map():
+                remaining=deadline-time.monotonic()
+                if remaining<=0:
+                    timed_out=True;break
+                for key,_ in sel.select(min(remaining,0.25)):
+                    chunk=os.read(key.fd,16384)
+                    if not chunk:sel.unregister(key.fileobj);continue
+                    tail.extend(chunk)
+                    if len(tail)>65536:del tail[:-65536]
+        if not timed_out:
+            try:proc.wait(timeout=max(0,deadline-time.monotonic()))
+            except subprocess.TimeoutExpired:timed_out=True
+    finally:
+        # Kill lingering descendants as well as the leader on timeout/exception.
+        try:os.killpg(proc.pid,signal.SIGKILL)
+        except ProcessLookupError:pass
+        proc.wait()
+        proc.stdout.close()
+    return {"status":"timeout" if timed_out else "completed" if proc.returncode==0 else "failed",
+            **({} if timed_out else {"exit_code":proc.returncode}),**log_evidence(tail)}
+
+def run_command(doc,cfg,root):
+    spec=cfg["profiles"].get(doc["command"])
+    if spec is None:return {"status":"rejected","reason":"command_not_enabled"}
+    started=time.monotonic()
+    attempts=spec.get("max_attempts",1)
+    for n in range(1,attempts+1):
+        result=command_once(spec,root)
+        # Explicit exit-code allowlist only; never retry an unknown result or timeout.
+        if result["status"]!="failed" or result.get("exit_code") not in spec.get("retry_exit_codes",[]) or n==attempts:break
+        time.sleep(min(2**(n-1),4))
+    return {**result,"attempts":n,"elapsed_seconds":round(time.monotonic()-started,3)}
+
+def workflow(req,cfg,dest,identity,old=None):
+    doc=req["operation_request"]
+    steps=doc["steps"]
+    if not bridge.operation_allowed(doc,cfg):
+        return {"status":"rejected","reason":"not_enabled"}
+    completed=0 if old is None else old.get("steps_completed",0)
+    inflight=None if old is None else old.get("step_inflight")
+    if type(completed) is not int or not 0<=completed<=len(steps) or (inflight is not None and (type(inflight) is not int or inflight!=completed or completed>=len(steps))):
+        raise ValueError("Invalid workflow checkpoint")
+    if inflight is not None and steps[inflight]["operation"]=="run_command":
+        return {"status":"interrupted_unknown_do_not_retry","reason":"interrupted_command","steps_completed":completed,"steps_total":len(steps)}
+    # Replay only bounded, idempotent filesystem steps. Persist before and after each step.
+    for index in range(completed,len(steps)):
+        store(dest,{**identity,"status":"running","steps_completed":index,"steps_total":len(steps),"step_inflight":index})
+        step={**steps[index],"schema":bridge.SCHEMA,"task":"operate","target":doc["target"]}
+        result=execute_operation(step,cfg)
+        if result["status"]!="completed":
+            return {**result,"steps_completed":index,"steps_total":len(steps)}
+        store(dest,{**identity,"status":"running","steps_completed":index+1,"steps_total":len(steps),"step_inflight":None})
+    return {"status":"completed","steps_completed":len(steps),"steps_total":len(steps)}
 
 def store(path,doc):
     tmp=path.with_suffix(".tmp")
@@ -147,14 +292,18 @@ def run(lane,cfg,credential=None,executor=execute):
                 old=bridge.bounded_json(dest)
                 if any(old.get(k)!=v for k,v in identity.items()):raise ValueError("Worker receipt identity changed")
                 if old["status"]=="running":
-                    store(dest,{**identity,"status":"interrupted_unknown_do_not_retry"})
+                    if lane=="operations" and req["operation_request"]["operation"]=="workflow":
+                        result=workflow(req,cfg,dest,identity,old)
+                        store(dest,{**identity,**result})
+                    else:store(dest,{**identity,"status":"interrupted_unknown_do_not_retry"})
                     return
                 if old["status"] not in ("completed","failed","timeout","rejected","interrupted_unknown_do_not_retry"):
                     raise ValueError("Unknown worker receipt status")
                 continue
             store(dest,{**identity,"status":"running"})
             try:
-                if lane=="operations":result=execute_operation(req["operation_request"],cfg)
+                if lane=="operations" and req["operation_request"]["operation"]=="workflow":result=workflow(req,cfg,dest,identity)
+                elif lane=="operations":result=execute_operation(req["operation_request"],cfg)
                 else:result=executor(req["profile"],cfg["profiles"].get(req["profile"]),lane,credential)
             except Exception:result={"status":"failed"}
             store(dest,{**identity,**result})
