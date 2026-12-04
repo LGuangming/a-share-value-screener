@@ -23,3 +23,24 @@ dpkg-deb -f "$deb" > /patch/var/lib/dpkg/status.d/libzstd1
 cp /tmp/zstd-control/md5sums /patch/var/lib/dpkg/status.d/libzstd1.md5sums
 (cd /patch && md5sum -c var/lib/dpkg/status.d/libzstd1.md5sums)
 echo "PASS: signed repository libzstd1 $version package payload and metadata"
+
+# DSA-6682-1: install the actual full SSL package in every Distroless runtime.
+# Exact AMD64 hash from Debian's official package download page.
+ssl_version='3.5.10-1~deb13u1'
+mkdir -p /tmp/ssl-download
+cd /tmp/ssl-download
+apt-cache show "libssl3t64:amd64=$ssl_version" | grep -Fx "SHA256: 0637cf06d62cb22ef7b285b2e9b43a2ad6c27efcd6cc477e4b17115ded573031"
+apt-get download "libssl3t64:amd64=$ssl_version"
+set -- ./*.deb
+test "$#" = 1
+deb="$1"
+test "$(dpkg-deb -f "$deb" Package)" = libssl3t64
+test "$(dpkg-deb -f "$deb" Version)" = "$ssl_version"
+test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+printf '%s  %s\n' '0637cf06d62cb22ef7b285b2e9b43a2ad6c27efcd6cc477e4b17115ded573031' "$deb" | sha256sum -c -
+dpkg-deb -x "$deb" /patch
+dpkg-deb -e "$deb" /tmp/ssl-control
+dpkg-deb -f "$deb" > /patch/var/lib/dpkg/status.d/libssl3t64
+cp /tmp/ssl-control/md5sums /patch/var/lib/dpkg/status.d/libssl3t64.md5sums
+(cd /patch && md5sum -c var/lib/dpkg/status.d/libssl3t64.md5sums)
+echo "PASS: signed repository libssl3t64 $ssl_version package payload and metadata"

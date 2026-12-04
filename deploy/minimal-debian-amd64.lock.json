@@ -33,8 +33,11 @@
     },
     {
       "package": "libssl3t64",
-      "version": "3.5.9-1~deb13u1",
-      "sha256": "ffefb9af363e0e4592251b2533eb06453c8e470f7772e40263c4b2129251a6d5"
+      "version": "3.5.10-1~deb13u1",
+      "sha256": "0637cf06d62cb22ef7b285b2e9b43a2ad6c27efcd6cc477e4b17115ded573031",
+      "builder_version": "3.5.9-1~deb13u1",
+      "security_advisory": "DSA-6682-1",
+      "package_source": "https://packages.debian.org/trixie/amd64/libssl3t64/download"
     },
     {
       "package": "zlib1g",

@@ -69,6 +69,23 @@ for record in manifest["debian_packages"]:
         digest, relative = line.split(maxsplit=1)
         assert hashlib.md5(Path("/" + relative).read_bytes()).hexdigest() == digest, relative
     print("PASS: package payload", package, record["version"], record["sha256"])
+import ssl
+# OPENSSL_VERSION_INFO can retain the legacy packed-version interpretation.
+# Validate the actual dynamically loaded library via its runtime version text
+# and its native major/minor/patch functions, in addition to package checksums.
+assert ssl.OPENSSL_VERSION.split()[:2] == ["OpenSSL", "3.5.10"], ssl.OPENSSL_VERSION
+crypto = ctypes.CDLL("libcrypto.so.3")
+runtime_version = []
+for name in ("OPENSSL_version_major", "OPENSSL_version_minor", "OPENSSL_version_patch"):
+    func = getattr(crypto, name)
+    func.argtypes = []
+    func.restype = ctypes.c_uint
+    runtime_version.append(func())
+assert tuple(runtime_version) == (3, 5, 10), runtime_version
+print("OpenSSL native runtime version:", runtime_version, "Python tuple:", ssl.OPENSSL_VERSION_INFO)
+assert "Version: 3.5.10-1~deb13u1" in (status / "libssl3t64").read_text().splitlines()
+assert ssl.create_default_context().get_ca_certs()
+print("PASS: fixed OpenSSL runtime", ssl.OPENSSL_VERSION)
 for package in manifest["runtime_base_supplied"]:
     assert (status / package).is_file(), package
     print("Runtime base metadata:", (status / package).read_text().splitlines())

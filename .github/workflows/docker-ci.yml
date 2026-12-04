@@ -168,7 +168,13 @@ jobs:
             const [hash,...parts]=line.trim().split(/\s+/);const path="/"+parts.join(" ");
             a.equal(crypto.createHash("md5").update(fs.readFileSync(path)).digest("hex"),hash,path);
           }
-          console.log("PASS: Web fixed zstd payload and package metadata");
+          const sslMeta="/var/lib/dpkg/status.d/libssl3t64";
+          a.ok(fs.readFileSync(sslMeta,"utf8").split("\n").includes("Version: 3.5.10-1~deb13u1"));
+          for(const line of fs.readFileSync(sslMeta+".md5sums","utf8").trim().split("\n")){
+            const [hash,...parts]=line.trim().split(/\s+/);const path="/"+parts.join(" ");
+            a.equal(crypto.createHash("md5").update(fs.readFileSync(path)).digest("hex"),hash,path);
+          }
+          console.log("PASS: Web fixed zstd and OpenSSL shared-library payload and package metadata");
           '
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /nodejs/bin/node ashare-web:ci -e '
           const a=require("node:assert/strict"), fs=require("node:fs"), path=require("node:path");
