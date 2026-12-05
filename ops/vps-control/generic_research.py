@@ -81,7 +81,9 @@ def parse_issue(issue, actors, now):
         require(0 <= (now-created).total_seconds() <= 900, "expired request")
         body = issue["body"]
         require(isinstance(body, str) and len(body) <= 3000, "request size")
-        doc = validate(bridge.strict_json(body))
+        doc = bridge.strict_json(body)
+        if doc != {"schema":SCHEMA,"task":"capabilities"}:
+            validate(doc)
         return n, iid, doc, hashdoc(doc)
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
@@ -295,18 +297,25 @@ def dispatch(cfg, gh, now, fetcher=fetch_source):
                     deliver(gh, job, receipt, p)
                     return
             pending += 1
-        if pending >= 4:
-            return
         for issue in gh.issues():
             req = parse_issue(issue, set(cfg["actor_ids"]), now)
             if req is None:
                 continue
             n, iid, doc, h = req
             p = STATE / f"issue-{iid}.json"
-            if p.exists():
+            if p.exists() or (pending >= 4 and doc["task"] == "run"):
                 continue
             if parse_issue(gh.call(f"/issues/{n}"), set(cfg["actor_ids"]), now) != req:
                 continue
+            if doc["task"] == "capabilities":
+                receipt = {"schema":RESULT_SCHEMA,"issue_id":iid,"request_sha256":h,
+                           "status":"completed","generic_research":True,
+                           "fixed_task_whitelist":False,"entrypoint_prefix":"ops/research/",
+                           "timeout_max_seconds":7200,"max_pending_jobs":4,
+                           "network_in_worker":False,"formal_backtest_ready":False}
+                gh.call(f"/issues/{n}/comments","POST",{"body":"ASHARE RESEARCH RESULT v1\n\n"+bridge.dump(receipt)})
+                gh.close(n)
+                return
             # A rejected source request does not produce executable spool entries.
             try:
                 data = fetcher(doc["revision"])
