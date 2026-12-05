@@ -91,7 +91,7 @@ def day_rows(db,mp,sp,lo,hi):
     while rows:=cur.fetchmany(4096):
         yield from rows
 
-def partition_days(db,mp,sp,days,ages,min_age):
+def partition_days(db,mp,sp,days,ages,min_age,resume_open_keys=None):
     iterator=iter(day_rows(db,mp,sp,days[0],days[-1]))
     row=next(iterator,None)
     for day in days:
@@ -101,14 +101,17 @@ def partition_days(db,mp,sp,days,ages,min_age):
              normal,ann,listing,st,evidence)=row
             if code in bars or not ohlcv_ok or events is None or events<0:
                 raise ValueError("Invalid execution bar")
-            suspended=events>0 or vol<=0
+            originally_suspended=events>0 or vol<=0
+            # Optimistic sensitivity only; preserve original listing-age count.
+            resume_open=bool(resume_open_keys and (code,d) in resume_open_keys and events>0 and vol>0 and limit_ok)
+            suspended=originally_suspended and not resume_open
             # Open-time listing-age lower bound excludes today's traded bar.
             age=ages.get(code,0)
             if (age>=min_age and listing=="within_snapshot_listing_dates_not_certified" and
                     st=="NORMAL" and evidence=="historical_merged_not_certified" and
                     normal is True and ann is not None and ann<d and limit_ok and not suspended):
                 eligible.add(code)
-            if not suspended:ages[code]=age+1
+            if not originally_suspended:ages[code]=age+1
             bars[code]=Bar(code,d,o,h,l,c,vol,up if limit_ok else None,down if limit_ok else None,suspended)
             factors[code]=f if factor_ok else None
             row=next(iterator,None)
@@ -189,6 +192,24 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
         action_policy=bt05_actions.PROVIDER_POLICY
     rights_path=getattr(args,'rights_stress',None)
     rights,rights_hash=RightsStress.load(rights_path,sessions,args.start,args.end,actions,candidate,opt)
+    resume_path=getattr(args,"resume_sensitivity",None)
+    resume_hash=None;resume_keys=None
+    if resume_path is not None:
+        resume_hash=sha256(resume_path)
+        if resume_hash!="9668ea87f5e30a64aaf7a155e9b1a28208ee92da34fbd6824c878a50fc0d77e4":
+            raise ValueError("Unexpected resume evidence identity")
+        resume_doc=bt04.json_file(resume_path)
+        if len(resume_doc)!=2086:raise ValueError("Unexpected resume scope")
+        resume_keys=set()
+        for key,item in resume_doc.items():
+            code,ds=key.split("_")
+            d=date(int(ds[:4]),int(ds[4:6]),int(ds[6:]))
+            if not MAINBOARD.fullmatch(code) or d not in sessions or item["bucket"]!="MISSING_TIMING":
+                raise ValueError("Unexpected resume evidence row")
+            resume_keys.add((code,d))
+    min_density=getattr(args,"min_reversal_signals",None)
+    if min_density is not None and (type(min_density) is not int or min_density!=10 or selected!=(REVERSAL,)):
+        raise ValueError("Fixed reversal density study only")
     import duckdb
     staging=TemporaryDirectory(dir=scratch,prefix="bt05-")
     try:
@@ -223,6 +244,13 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
             contract["rights_stress_sha256"]=rights_hash
             contract["code_sha256"][Path(bt05_rights_stress.__file__).name]=sha256(Path(bt05_rights_stress.__file__))
             contract["limitations"].append("two_documented_rights_events_no_subscription_not_general_rights_accounting")
+        if resume_hash:
+            contract["resume_sensitivity_sha256"]=resume_hash
+            contract["resume_policy"]="optimistic_resume_open_frozen_signals_not_certified"
+            contract["limitations"].append("resume_open_assumed_without_intraday_timing")
+        if min_density is not None:
+            contract["min_reversal_signals"]=min_density
+            contract["limitations"].append("full_universe_daily_signal_density_filter")
         rid=identity(contract);manifest=out/"run.json";record={"run_id":rid,**contract}
         if manifest.exists():
             if bt04.json_file(manifest)!=record:raise ValueError("BT05 run identity changed; use new directory")
@@ -254,9 +282,12 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
                     raise ValueError("Missing earlier checkpoint")
                 started=time.monotonic();records={k:[] for k in selected}
                 ranked=rankings(db,days[0],days[-1])
+                if min_density is not None:
+                    for by_strategy in ranked.values():
+                        if len(by_strategy.get(REVERSAL,[]))<min_density:by_strategy[REVERSAL]=[]
                 for i,ds in parts:
                     for day,bars,eligible,factors in partition_days(db,mf[i],sf[i],ds,ages,
-                                                        source["technical_config"]["min_listing_sessions"]):
+                                                        source["technical_config"]["min_listing_sessions"],resume_keys):
                         rows_seen+=len(bars)
                         if day<args.start:continue
                         for k,p in portfolios.items():
@@ -275,7 +306,7 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
         _,_,checked=bt04.receipts(db,market,security,sessions)
         if (checked!=inputs or sha256(args.calendar)!=source["calendar_sha256"] or (args.fees and sha256(args.fees)!=fee_hash)
                 or (action_path and sha256(action_path)!=action_hash) or (delisting_path and sha256(delisting_path)!=delisting_hash)
-                or (rights_path and sha256(rights_path)!=rights_hash) or sha256(signals/"run.json")!=source_hash or sha256(signals/"summary.json")!=summary_hash):
+                or (rights_path and sha256(rights_path)!=rights_hash) or (resume_path and sha256(resume_path)!=resume_hash) or sha256(signals/"run.json")!=source_hash or sha256(signals/"summary.json")!=summary_hash):
             raise ValueError("Source inputs changed during execution")
         for sh in hashes:
             n=sh["shard"]
@@ -294,6 +325,10 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
         if rights_hash:
             summary["rights_stress_policy"]=contract["rights_stress_policy"]
             summary["rights_stress_sha256"]=rights_hash
+        if resume_hash:
+            summary["resume_sensitivity_sha256"]=resume_hash
+        if min_density is not None:
+            summary["min_reversal_signals"]=min_density
         dest=out/"summary.json"
         if dest.exists():
             if bt04.json_file(dest)!=summary:raise ValueError("BT05 summary differs")
