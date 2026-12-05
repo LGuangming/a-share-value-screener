@@ -1,0 +1,67 @@
+"""Execute the actual diagnostic SQL against small Parquet fixtures."""
+import ast
+import tempfile
+import unittest
+from datetime import date,timedelta
+from pathlib import Path
+import duckdb
+
+ROOT=Path(__file__).resolve().parents[2]
+def sqls(name):
+    tree=ast.parse((ROOT/"ops/research"/name).read_text())
+    return [node.value for node in ast.walk(tree) if isinstance(node,ast.Constant)
+            and isinstance(node.value,str) and ("SELECT " in node.value or "WITH e AS" in node.value)]
+def find(name,fragment):
+    return next(q for q in sqls(name) if fragment in q)
+def horizon_sql(name,h):
+    tree=ast.parse((ROOT/"ops/research"/name).read_text())
+    node=next(n for n in ast.walk(tree) if isinstance(n,ast.JoinedStr) and
+              any(isinstance(v,ast.Constant) and "WITH w AS" in str(v.value) for v in n.values))
+    return eval(compile(ast.Expression(node),"<fixture query>","eval"),{"__builtins__":{}},{"h":h})
+
+class DiagnosticSQLTests(unittest.TestCase):
+    def test_batch_resume_sql(self):
+        db=duckdb.connect()
+        with tempfile.TemporaryDirectory() as tmp:
+            ep=str(Path(tmp)/"events.parquet");mp=str(Path(tmp)/"market.parquet")
+            db.execute("CREATE TABLE events(ts_code VARCHAR,trade_date DATE,suspend_type VARCHAR)")
+            db.execute("INSERT INTO events VALUES ('000088.SZ','2020-08-19','R'),('601015.SH','2020-08-19','R'),('601015.SH','2020-08-19','S'),('000717.SZ','2020-08-19',NULL)")
+            db.execute('''CREATE TABLE market(ts_code VARCHAR,trade_date DATE,vol DOUBLE,ohlcv_valid BOOLEAN,limits_valid BOOLEAN,suspend_event_count INTEGER,"close" DOUBLE,adj_factor DOUBLE,factor_valid BOOLEAN)''')
+            db.execute("INSERT INTO market VALUES ('000088.SZ','2020-08-19',100,true,true,1,9.07,8.0164,true),('601015.SH','2020-08-19',100,true,true,2,7.89,2.4063,true)")
+            db.execute("COPY events TO ? (FORMAT PARQUET)",[ep]);db.execute("COPY market TO ? (FORMAT PARQUET)",[mp])
+            name="audit-bt05-batch-actions.py"
+            rows=db.execute(find(name,'SELECT ts_code,trade_date,"close"'),[mp,["000088.SZ"]]).fetchall()
+            self.assertEqual(len(rows),1)
+            rows=db.execute(find(name,"SELECT ts_code,trade_date,\n                count"),[ep,["000088.SZ"]]).fetchall()
+            self.assertEqual(rows[0][2:],(0,1,0))
+            row=db.execute(find(name,"WITH e AS"),[ep,mp,r"(600|601|603|605)[0-9]{3}[.]SH|(000|001|002|003)[0-9]{3}[.]SZ"]).fetchone()
+            self.assertEqual(row,(2,1,1,1))
+        db.close()
+
+    def test_same_day_baskets_all_horizons(self):
+        db=duckdb.connect()
+        db.execute("CREATE TABLE signals(strategy VARCHAR,day DATE,code VARCHAR,score DOUBLE)")
+        db.execute("CREATE TABLE calendar(d DATE,ix INTEGER)")
+        db.execute("CREATE TABLE bars(code VARCHAR,ix INTEGER,price DOUBLE,factor DOUBLE,buyok BOOLEAN,sellok BOOLEAN)")
+        d=date(2022,1,1)
+        db.executemany("INSERT INTO calendar VALUES (?,?)",[(d+timedelta(days=i),i) for i in range(23)])
+        for i in range(10):
+            code=f"600{i:03d}.SH"
+            db.execute("INSERT INTO signals VALUES ('TEST',?,?,?)",[d,code,10-i])
+            db.executemany("INSERT INTO bars VALUES (?,?,?,?,?,?)",[(code,j,100. if j<=1 else 100.+i,1.,True,True) for j in range(23)])
+        name="audit-bt05-i8-paired-rank.py"
+        db.execute(find(name,"CREATE TEMP TABLE ranked"))
+        for h in (5,10,20):
+            rows=db.execute(horizon_sql(name,h)).fetchall()
+            self.assertEqual(len(rows),2)
+            for row in rows:
+                self.assertEqual(row[2:4],(1,1))
+                self.assertAlmostEqual(row[4],.02)
+                self.assertAlmostEqual(row[5],.07)
+                self.assertAlmostEqual(row[6],.05)
+                self.assertEqual(row[8:11],(1,5,5))
+        db.execute("UPDATE bars SET sellok=false WHERE code='600000.SH' AND ix=6")
+        rows=db.execute(horizon_sql(name,5)).fetchall()
+        self.assertTrue(all(r[3]==0 and r[4] is None for r in rows))
+        db.close()
+if __name__=="__main__":unittest.main()
