@@ -47,12 +47,12 @@ def main():
                 FROM read_parquet(?) WHERE ts_code IN (SELECT unnest(?::VARCHAR[])) GROUP BY ts_code,trade_date''',[str(ep),codes]).fetchall():
                 susp[code][d]=(ns,nr,no)
             row=db.execute('''WITH e AS (SELECT ts_code,trade_date,
-                count(*) FILTER(WHERE suspend_type='S') ns,count(*) FILTER(WHERE suspend_type='R') nr,
-                count(*) FILTER(WHERE suspend_type IS NULL OR suspend_type NOT IN ('S','R')) no
+                count(*) FILTER(WHERE suspend_type='S') AS suspend_n,count(*) FILTER(WHERE suspend_type='R') AS resume_n,
+                count(*) FILTER(WHERE suspend_type IS NULL OR suspend_type NOT IN ('S','R')) AS other_n
                 FROM read_parquet(?) GROUP BY ts_code,trade_date)
-                SELECT count(*) FILTER(WHERE nr>0),count(*) FILTER(WHERE nr>0 AND ns=0 AND no=0),
-                count(*) FILTER(WHERE nr>0 AND ns=0 AND no=0 AND m.vol>0 AND m.ohlcv_valid AND m.limits_valid),
-                count(*) FILTER(WHERE nr>0 AND ns=0 AND no=0 AND m.vol>0 AND m.ohlcv_valid AND m.limits_valid AND m.suspend_event_count>0)
+                SELECT count(*) FILTER(WHERE resume_n>0),count(*) FILTER(WHERE resume_n>0 AND suspend_n=0 AND other_n=0),
+                count(*) FILTER(WHERE resume_n>0 AND suspend_n=0 AND other_n=0 AND m.vol>0 AND m.ohlcv_valid AND m.limits_valid),
+                count(*) FILTER(WHERE resume_n>0 AND suspend_n=0 AND other_n=0 AND m.vol>0 AND m.ohlcv_valid AND m.limits_valid AND m.suspend_event_count>0)
                 FROM e LEFT JOIN read_parquet(?) m USING(ts_code,trade_date) WHERE regexp_full_match(e.ts_code,?)''',[str(ep),mp,bt04.MAIN_SQL]).fetchone()
             for k,v in zip(("resume_keys","resume_only_keys","resume_only_valid_bars","resume_only_valid_bars_currently_blocked"),row):resume[k]+=v
     finally:db.close()
