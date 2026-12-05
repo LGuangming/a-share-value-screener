@@ -22,6 +22,7 @@ jobs:
           python -m py_compile ops/research/audit-bt05-batch-actions.py ops/research/audit-bt05-i8-signal-quality.py ops/research/audit-bt05-i8-paired-rank.py ops/research/audit-bt05-batch-failure.py
           python -m py_compile ops/research/audit-bt05-implementation-reconciliation.py ops/research/audit-bt05-resume-timing.py ops/research/audit-bt05-i8-market-regime.py
           python -m py_compile ops/research/build-bt05-rounding-overlay.py ops/research/run-bt05-policy-sensitivity.py
+          python -m py_compile ops/research/run-bt05-risk-sweep.py ops/research/audit-bt05-rounding-rejections.py
           python -m compileall -q backend/value_screener
           PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_bt05_rights_stress.py
 
