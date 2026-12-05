@@ -32,4 +32,37 @@ class ResearchPolicies(unittest.TestCase):
         self.assertIsNone(repair(row,inv,[dict(raw,cash_div_tax=None)],[prior,day],.2))
         self.assertIsNone(repair(row,dict(inv,gap_sessions=1),[raw],[prior,day],.2))
         self.assertIsNone(repair(row,inv,[dict(raw,record_date="20240101")],[prior,day],.2))
+    def test_entry_exposure_cap_and_restore(self):
+        from value_screener.bt05_portfolio import Portfolio,FeeSchedule
+        from value_screener.backtest_engine import Bar,BacktestConfig
+        cfg=BacktestConfig()
+        d1=date(2024,1,2);d2=date(2024,1,3)
+        codes=[f"600{i:03d}.SH" for i in range(5)]
+        def bars(d):
+            return {c:Bar(c,d,10.,10.,10.,10.,10000.,11.,9.) for c in codes}
+        factors={c:1. for c in codes}
+        for cap in (.2,.4,.6,.8,1.):
+            p=Portfolio(cfg,FeeSchedule.fixed(cfg),exposure_cap=cap)
+            p.step(d1,bars(d1),set(codes),factors,codes)
+            p.step(d2,bars(d2),set(codes),factors,[])
+            invested=sum(x.size*10. for x in p.holdings.values())
+            self.assertLessEqual(invested,100000*cap)
+            self.assertGreater(invested,100000*cap-6000)
+            restored=Portfolio.restore(cfg,FeeSchedule.fixed(cfg),p.checkpoint(),exposure_cap=cap)
+            self.assertEqual(restored.exposure_cap,cap)
+            self.assertEqual(restored.checkpoint(),p.checkpoint())
+    def test_rejection_reason(self):
+        prior=date(2024,1,2);day=date(2024,1,3)
+        row={"kind":"blocked","id":"a"*64,"code":"000001.SZ","ex":day.isoformat(),"source_ref":"fixture"}
+        inv={"candidate_id":row["id"],"gap_sessions":0,"raw_rows":1,"prior_close":10.,"before_factor":1.,"after_factor":1.0204}
+        raw={"div_proc":"实施","cash_div_tax":.2,"stk_div":0.,"record_date":"20240102","imp_ann_date":"20240101","pay_date":"20240103","div_listdate":None,"stk_bo_rate":0.,"stk_co_rate":0.}
+        why=[]
+        self.assertIsNone(repair(row,dict(inv,gap_sessions=1),[raw],[prior,day],.2,why))
+        self.assertEqual(why,["GAP_OR_ROW_COUNT"])
+        why=[]
+        self.assertIsNone(repair(row,dict(inv,after_factor=1.03),[raw],[prior,day],.2,why))
+        self.assertEqual(why,["ROUNDING_INTERVAL"])
+        why=[]
+        self.assertIsNone(repair(row,inv,[dict(raw,cash_div_tax=None)],[prior,day],.2,why))
+        self.assertEqual(why,["INVALID_OR_MISSING_CASH_OR_TOTAL_SHARES"])
 if __name__=="__main__":unittest.main()
