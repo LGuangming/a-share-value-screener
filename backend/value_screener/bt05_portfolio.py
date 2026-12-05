@@ -10,6 +10,7 @@ from datetime import date
 from math import floor,isfinite,isclose,sqrt
 from .bt05_actions import Actions
 from .bt05_delistings import Delistings
+from .bt05_rights_stress import RightsStress
 from .backtest_engine import Bar, BacktestConfig, Position, Trade, EquityPoint, _tradable
 
 @dataclass(frozen=True)
@@ -54,10 +55,11 @@ class Portfolio:
     """Only live positions, pending exits, prior candidates and online statistics
     are retained. Daily results are emitted to the caller, not accumulated here.
     """
-    def __init__(self,cfg:BacktestConfig,fees:FeeSchedule,actions:Actions|None=None,delistings:Delistings|None=None):
+    def __init__(self,cfg:BacktestConfig,fees:FeeSchedule,actions:Actions|None=None,delistings:Delistings|None=None,rights_stress:RightsStress|None=None):
         self.cfg=cfg;self.fees=fees;self.actions=actions or Actions()
         self.receivables=[];self.dividend_credit={};self.dividends_recognized=0.;self.dividends_paid=0.;self.action_count=0
         self.delistings=delistings or Delistings()
+        self.rights_stress=rights_stress or RightsStress()
         self.delisting_count=0;self.delisting_pnl=0.;self.delisting_wins=0;self.delisting_profit=0.;self.delisting_loss=0.
         self.cash=cfg.initial_cash;self.holdings={};self.marks={};self.factors={}
         self.pending=set();self.previous=None;self.candidates=[];self.index=-1
@@ -76,7 +78,8 @@ class Portfolio:
             raise ValueError("Invalid daily bar keys")
         self.index+=1;idx=self.index;cfg=self.cfg;fees=self.fees.at(day)
         fills=[];trades=[];action_records=[]
-        affected=self.actions.blocked.get(day,set()) & self.holdings.keys()
+        rights=self.rights_stress.by_ex.get(day,{})
+        affected=(self.actions.blocked.get(day,set()) & self.holdings.keys())-rights.keys()
         if affected:
             raise ValueError(f"Unsupported corporate action while holding; reviewed settlement required {day} {sorted(affected)}")
         for code,release in list(self.share_locks.items()):
@@ -88,7 +91,16 @@ class Portfolio:
         for code,pos in self.holdings.items():
             f=factors.get(code)
             event=events.get(code)
-            if event:
+            right=rights.get(code)
+            if right is not None:
+                if (event is not None or code not in self.actions.blocked.get(day,set())
+                        or code in self.share_locks or self.previous is None or self.previous<right.record
+                        or pos.entry_day>right.record or code not in bars or f is None or not isfinite(f)
+                        or not isclose(f,right.factor_after,rel_tol=1e-9,abs_tol=0)
+                        or not isclose(self.factors[code],right.factor_before,rel_tol=1e-9,abs_tol=0)
+                        or not isclose(self.marks[code],right.record_close,rel_tol=0,abs_tol=1e-8)):
+                    raise ValueError(f"Unreconciled documented rights stress {code} {day}")
+            elif event:
                 if code in self.share_locks:
                     raise ValueError(f"Overlapping corporate action before share availability {code} {day}")
                 shares=pos.size*event.share_multiplier
@@ -100,6 +112,15 @@ class Portfolio:
             elif code in bars and (f is None or not isfinite(f) or f<=0 or not isclose(f,self.factors[code],rel_tol=1e-9,abs_tol=0)):
                 raise ValueError(f"Corporate action or factor gap while holding {code} {day}; verified cash/share evidence required")
         for code,pos in self.holdings.items():
+            right=rights.get(code)
+            if right is not None:
+                self.factors[code]=right.factor_after
+                self.action_count+=1
+                action_records.append({"type":"RIGHTS_NO_SUBSCRIPTION_STRESS","code":code,"day":day.isoformat(),
+                    "record":right.record.isoformat(),"old_shares":pos.size,"new_shares":pos.size,
+                    "subscription_cash":0.,"net_cash_receivable":0.,"factor_before":right.factor_before,
+                    "factor_after":right.factor_after,"source_ref":right.source_ref})
+                continue
             event=events.get(code)
             if event is None:continue
             old=pos.size;new=round(old*event.share_multiplier)
@@ -215,8 +236,8 @@ class Portfolio:
                    "total_fees","turnover","ret_sum","ret_sq","blocked_buys","blocked_sells")}}
 
     @classmethod
-    def restore(cls,cfg,fees,state,actions=None,delistings=None):
-        obj=cls(cfg,fees,actions,delistings)
+    def restore(cls,cfg,fees,state,actions=None,delistings=None,rights_stress=None):
+        obj=cls(cfg,fees,actions,delistings,rights_stress)
         for k in ('delisting_count','delisting_pnl','delisting_wins','delisting_profit','delisting_loss'):
             setattr(obj,k,state.get(k,0))
         obj.receivables=list(state['receivables']);obj.dividend_credit=dict(state['dividend_credit'])
