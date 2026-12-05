@@ -65,17 +65,17 @@ def main():
                     avg(ret) FILTER(WHERE cohort='BOTTOM') bottom_ret
                 FROM obs GROUP BY strategy,ix,yr,n
             ), paired AS (
-                SELECT *,top_valid=5 AND bottom_valid=5 matched,
+                SELECT *,top_valid=5 AND bottom_valid=5 AS pair_complete,
                     bottom_ret-top_ret spread FROM daily
             )
-            SELECT strategy,CASE WHEN GROUPING(yr)=1 THEN 'ALL' ELSE CAST(yr AS VARCHAR) END period,
-                count(*),count(*) FILTER(WHERE matched),
-                avg(top_ret) FILTER(WHERE matched),avg(bottom_ret) FILTER(WHERE matched),
-                avg(spread) FILTER(WHERE matched),median(spread) FILTER(WHERE matched),
-                count(*) FILTER(WHERE matched AND spread>0),
+            SELECT strategy,CASE WHEN GROUPING(yr)=1 THEN 'ALL' ELSE CAST(yr AS VARCHAR) END AS year_bucket,
+                count(*),count(*) FILTER(WHERE pair_complete),
+                avg(top_ret) FILTER(WHERE pair_complete),avg(bottom_ret) FILTER(WHERE pair_complete),
+                avg(spread) FILTER(WHERE pair_complete),median(spread) FILTER(WHERE pair_complete),
+                count(*) FILTER(WHERE pair_complete AND spread>0),
                 sum(top_valid),sum(bottom_valid)
             FROM paired GROUP BY GROUPING SETS ((strategy),(strategy,yr))
-            ORDER BY strategy,period'''
+            ORDER BY strategy,year_bucket'''
             out={}
             for strategy,period,eligible,matched,top,bottom,spread,median,wins,tvalid,bvalid in db.execute(query).fetchall():
                 out.setdefault(strategy,{})[period]={"eligible_days":eligible,"complete_pair_days":matched,
