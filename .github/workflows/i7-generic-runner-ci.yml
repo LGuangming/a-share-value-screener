@@ -17,6 +17,6 @@ jobs:
         run: |
           python -m py_compile ops/research/run-bt05-i7.py ops/research/audit-bt05-i7-blockers.py ops/research/audit-bt05-i7-action-evidence.py ops/research/audit-bt05-i7-factor-gaps.py
           python -m py_compile ops/research/run-bt05-i7-rights-stress.py
-          python -m py_compile ops/research/audit-bt05-batch-actions.py ops/research/audit-bt05-i8-signal-quality.py ops/research/audit-bt05-i8-paired-rank.py
+          python -m py_compile ops/research/audit-bt05-batch-actions.py ops/research/audit-bt05-i8-signal-quality.py ops/research/audit-bt05-i8-paired-rank.py ops/research/audit-bt05-batch-failure.py
           python -m compileall -q backend/value_screener
           PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_bt05_rights_stress.py
