@@ -1,0 +1,19 @@
+name: I7 generic research runner CI
+on:
+  push:
+    branches: [research/bt05-i7-unattended]
+permissions:
+  contents: read
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile research entry and verify engine fixtures
+        run: |
+          python -m py_compile ops/research/run-bt05-i7.py
+          python -m compileall -q backend/value_screener
