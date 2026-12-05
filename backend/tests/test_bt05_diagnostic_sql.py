@@ -64,4 +64,52 @@ class DiagnosticSQLTests(unittest.TestCase):
         rows=db.execute(horizon_sql(name,5)).fetchall()
         self.assertTrue(all(r[3]==0 and r[4] is None for r in rows))
         db.close()
+
+    def test_resume_timing_sql(self):
+        tree=ast.parse((ROOT/"ops/research/audit-bt05-resume-timing.py").read_text())
+        node=next(n for n in ast.walk(tree) if isinstance(n,ast.JoinedStr) and
+              any(isinstance(v,ast.Constant) and "WITH e AS" in str(v.value) for v in n.values))
+        db=duckdb.connect()
+        with tempfile.TemporaryDirectory() as tmp:
+            ep=str(Path(tmp)/"events.parquet");mp=str(Path(tmp)/"market.parquet")
+            db.execute("CREATE TABLE events(ts_code VARCHAR,trade_date DATE,suspend_type VARCHAR,suspend_timing VARCHAR)")
+            db.execute("INSERT INTO events VALUES ('000088.SZ','2020-08-19','R','09:30'),('601015.SH','2020-08-19','R',NULL),('601015.SH','2020-08-19','S',NULL)")
+            db.execute("CREATE TABLE market(ts_code VARCHAR,trade_date DATE,vol DOUBLE,ohlcv_valid BOOLEAN,limits_valid BOOLEAN,suspend_event_count INTEGER)")
+            db.execute("INSERT INTO market VALUES ('000088.SZ','2020-08-19',100,true,true,1),('601015.SH','2020-08-19',100,true,true,2)")
+            db.execute("COPY events TO ? (FORMAT PARQUET)",[ep]);db.execute("COPY market TO ? (FORMAT PARQUET)",[mp])
+            for timing in ("CAST(suspend_timing AS VARCHAR)","CAST(NULL AS VARCHAR)"):
+                q=eval(compile(ast.Expression(node),"<fixture query>","eval"),{"__builtins__":{}},{"timing":timing})
+                rows=db.execute(q,[ep,mp,r"(600|601|603|605)[0-9]{3}[.]SH|(000|001|002|003)[0-9]{3}[.]SZ"]).fetchall()
+                self.assertEqual(len(rows),1)
+                self.assertEqual(rows[0][0],"000088.SZ")
+                self.assertEqual(rows[0][3],"09:30" if "suspend_timing" in timing else None)
+        db.close()
+
+    def test_regime_baskets(self):
+        db=duckdb.connect()
+        db.execute("CREATE TABLE signals(strategy VARCHAR,day DATE,code VARCHAR,score DOUBLE)")
+        db.execute("CREATE TABLE calendar(d DATE,ix INTEGER)")
+        db.execute("CREATE TABLE regimes(ix INTEGER,state VARCHAR)")
+        db.execute("CREATE TABLE bars(code VARCHAR,ix INTEGER,price DOUBLE,factor DOUBLE,buyok BOOLEAN,sellok BOOLEAN)")
+        d=date(2022,1,1)
+        db.executemany("INSERT INTO calendar VALUES (?,?)",[(d+timedelta(days=i),i) for i in range(23)])
+        db.execute("INSERT INTO regimes VALUES (0,'BEAR')")
+        for i in range(10):
+            code=f"600{i:03d}.SH"
+            db.execute("INSERT INTO signals VALUES ('oversold_reversion_v0',?,?,?)",[d,code,10-i])
+            db.executemany("INSERT INTO bars VALUES (?,?,?,?,?,?)",[(code,j,100. if j<=1 else 100.+i,1.,True,True) for j in range(23)])
+        name="audit-bt05-i8-market-regime.py"
+        db.execute(find(name,"CREATE TEMP TABLE ranked"))
+        for h in (5,10,20):
+            rows=db.execute(horizon_sql(name,h)).fetchall()
+            self.assertEqual(len(rows),1)
+            self.assertEqual(rows[0][:5],("DEVELOPMENT","BEAR","TEN_OR_MORE",1,1))
+            self.assertAlmostEqual(rows[0][5],.02)
+            self.assertEqual(rows[0][8:10],(5,5))
+        db.execute("UPDATE bars SET sellok=false WHERE code='600000.SH' AND ix=6")
+        row=db.execute(horizon_sql(name,5)).fetchone()
+        self.assertEqual(row[4],0)
+        self.assertIsNone(row[5])
+        db.close()
+
 if __name__=="__main__":unittest.main()
