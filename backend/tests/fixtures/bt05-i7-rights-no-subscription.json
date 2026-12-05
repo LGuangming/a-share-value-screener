@@ -1,0 +1,39 @@
+{
+  "policy": "documented_rights_no_subscription_stress_not_certified",
+  "formal_backtest_ready": false,
+  "candidate_sha256": "805095cb6ba39b8167c9f914e6cc2f0f4d11f6f743a8cd5dc3e28430f24da8ee",
+  "events": [
+    {
+      "code": "000088.SZ",
+      "record": "2020-08-10",
+      "ex": "2020-08-19",
+      "subscription_price": 3.86,
+      "offered_ratio": 0.16,
+      "old_capital": 1942200000,
+      "new_shares": 306961747,
+      "listed": "2020-09-03",
+      "record_close": 9.36,
+      "factor_before": 7.374,
+      "factor_after": 8.0164,
+      "factor_basis": "issued",
+      "source_ref": "2020-08-19 2020-33; 2020-09-02 2020-35; 2020 annual report; https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=7057547&stockid=000088 ; https://money.finance.sina.com.cn/corp/view/vISSUE_MarketBulletinDetail.php?id=6586662&stockid=000088 ; verified VPS gap audit 146",
+      "candidate_id": "d32a24c0aae61097bcc863f32b8c8b4f1f8d7136ed525c380d154ef882f8825d"
+    },
+    {
+      "code": "601015.SH",
+      "record": "2021-06-29",
+      "ex": "2021-07-08",
+      "subscription_price": 3.53,
+      "offered_ratio": 0.3,
+      "old_capital": 1629789473,
+      "new_shares": 412708166,
+      "listed": "2021-07-16",
+      "record_close": 8.95,
+      "factor_before": 2.0702,
+      "factor_after": 2.4063,
+      "factor_basis": "offered",
+      "source_ref": "2021-036; 2021-046; 2021-047; 2021 annual report; https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=7941239&stockid=601015 ; https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=7374846&stockid=601015 ; verified VPS gap audit 146",
+      "candidate_id": "5048b6783175d43cb3fc4763696a3794ec11471b181251628ccaaf94ca9d7c51"
+    }
+  ]
+}
