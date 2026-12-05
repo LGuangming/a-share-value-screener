@@ -15,5 +15,5 @@ jobs:
           python-version: '3.11'
       - name: Compile research entry and verify engine fixtures
         run: |
-          python -m py_compile ops/research/run-bt05-i7.py ops/research/audit-bt05-i7-blockers.py
+          python -m py_compile ops/research/run-bt05-i7.py ops/research/audit-bt05-i7-blockers.py ops/research/audit-bt05-i7-action-evidence.py
           python -m compileall -q backend/value_screener
