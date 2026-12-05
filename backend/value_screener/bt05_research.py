@@ -208,8 +208,11 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
                 raise ValueError("Unexpected resume evidence row")
             resume_keys.add((code,d))
     min_density=getattr(args,"min_reversal_signals",None)
-    if min_density is not None and (type(min_density) is not int or min_density!=10 or selected!=(REVERSAL,)):
+    if min_density is not None and (type(min_density) is not int or min_density not in (5,10,15,20) or selected!=(REVERSAL,)):
         raise ValueError("Fixed reversal density study only")
+    exposure_cap=getattr(args,"exposure_cap",1.)
+    if type(exposure_cap) not in (float,int) or exposure_cap not in (.2,.4,.6,.8,1.):
+        raise ValueError("Fixed exposure sensitivity grid only")
     import duckdb
     staging=TemporaryDirectory(dir=scratch,prefix="bt05-")
     try:
@@ -251,6 +254,9 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
         if min_density is not None:
             contract["min_reversal_signals"]=min_density
             contract["limitations"].append("full_universe_daily_signal_density_filter")
+        if exposure_cap!=1.:
+            contract["exposure_cap"]=exposure_cap
+            contract["limitations"].append("entry_exposure_cap_no_forced_rebalancing")
         rid=identity(contract);manifest=out/"run.json";record={"run_id":rid,**contract}
         if manifest.exists():
             if bt04.json_file(manifest)!=record:raise ValueError("BT05 run identity changed; use new directory")
@@ -261,7 +267,7 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
         for i,(rel,days) in enumerate(groups):
             selected_days=[d for d in days if d<=args.end]
             if selected_days:months.setdefault(selected_days[0].strftime("%Y-%m"),[]).append((i,selected_days))
-        portfolios={k:Portfolio(cfg,fees,actions,delistings,rights) for k in selected}
+        portfolios={k:Portfolio(cfg,fees,actions,delistings,rights,exposure_cap) for k in selected}
         ages={};previous_hash=None;completed=0;rows_seen=0;checkpoint_refs=[]
         for month,parts in months.items():
             marker=out/f"month-{month}.json"
@@ -272,7 +278,7 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
                 if body["month"]!=month or body["sessions"]!=[d.isoformat() for d in exec_days]:
                     raise ValueError("Checkpoint period mismatch")
                 ages=dict(body["ages"])
-                portfolios={k:Portfolio.restore(cfg,fees,body["portfolios"][k],actions,delistings,rights) for k in selected}
+                portfolios={k:Portfolio.restore(cfg,fees,body["portfolios"][k],actions,delistings,rights,exposure_cap) for k in selected}
                 rows_seen=body["rows_seen"]
                 if any(p.index+1!=completed+len(exec_days) for p in portfolios.values()):
                     raise ValueError("Checkpoint session count mismatch")
@@ -329,6 +335,8 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
             summary["resume_sensitivity_sha256"]=resume_hash
         if min_density is not None:
             summary["min_reversal_signals"]=min_density
+        if exposure_cap!=1.:
+            summary["exposure_cap"]=exposure_cap
         dest=out/"summary.json"
         if dest.exists():
             if bt04.json_file(dest)!=summary:raise ValueError("BT05 summary differs")
