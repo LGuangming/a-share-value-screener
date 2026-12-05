@@ -1,0 +1,25 @@
+name: Generic research gateway CI
+on:
+  push:
+    branches: [infra/generic-research-dispatch-v1]
+  pull_request:
+    paths:
+      - 'ops/vps-control/generic_research.py'
+      - 'ops/vps-control/test_generic_research.py'
+      - 'ops/vps-control/install-generic-research.sh'
+      - '.github/workflows/generic-research-ci.yml'
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check installer and run gateway regression tests
+        run: |
+          bash -n ops/vps-control/install-generic-research.sh
+          python -I -B ops/vps-control/test_generic_research.py
