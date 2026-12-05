@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install the VPS DuckDB version
+        run: python -m pip install duckdb==1.5.6
       - name: Compile research entry and verify engine fixtures
         run: |
           python -m py_compile ops/research/run-bt05-i7.py ops/research/audit-bt05-i7-blockers.py ops/research/audit-bt05-i7-action-evidence.py ops/research/audit-bt05-i7-factor-gaps.py
@@ -20,3 +22,5 @@ jobs:
           python -m py_compile ops/research/audit-bt05-batch-actions.py ops/research/audit-bt05-i8-signal-quality.py ops/research/audit-bt05-i8-paired-rank.py ops/research/audit-bt05-batch-failure.py
           python -m compileall -q backend/value_screener
           PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_bt05_rights_stress.py
+
+          PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_bt05_diagnostic_sql.py
