@@ -55,7 +55,9 @@ class Portfolio:
     """Only live positions, pending exits, prior candidates and online statistics
     are retained. Daily results are emitted to the caller, not accumulated here.
     """
-    def __init__(self,cfg:BacktestConfig,fees:FeeSchedule,actions:Actions|None=None,delistings:Delistings|None=None,rights_stress:RightsStress|None=None):
+    def __init__(self,cfg:BacktestConfig,fees:FeeSchedule,actions:Actions|None=None,delistings:Delistings|None=None,rights_stress:RightsStress|None=None,exposure_cap:float=1.):
+        if type(exposure_cap) not in (int,float) or not isfinite(exposure_cap) or not 0<exposure_cap<=1:raise ValueError('Invalid exposure cap')
+        self.exposure_cap=exposure_cap
         self.cfg=cfg;self.fees=fees;self.actions=actions or Actions()
         self.receivables=[];self.dividend_credit={};self.dividends_recognized=0.;self.dividends_paid=0.;self.action_count=0
         self.delistings=delistings or Delistings()
@@ -187,6 +189,9 @@ class Portfolio:
                 if b.up_limit is not None:price=min(price,b.up_limit)
                 equity=self.cash+sum(x['amount'] for x in self.receivables)+sum(p.size*(bars[k].open if k in bars else self.marks[k]) for k,p in self.holdings.items())
                 budget=min(self.cash,equity/cfg.max_positions)
+                if self.exposure_cap<1:
+                    invested=sum(p.size*(bars[k].open if k in bars else self.marks[k]) for k,p in self.holdings.items())
+                    budget=min(self.cash,equity*self.exposure_cap/cfg.max_positions,max(0.,equity*self.exposure_cap-invested))
                 size=max(0,int(floor((budget-fees.min_commission)/price/cfg.lot_size))*cfg.lot_size)
                 while size>0:
                     notional=size*price;fee=fees.fee(notional,"buy")
@@ -236,8 +241,8 @@ class Portfolio:
                    "total_fees","turnover","ret_sum","ret_sq","blocked_buys","blocked_sells")}}
 
     @classmethod
-    def restore(cls,cfg,fees,state,actions=None,delistings=None,rights_stress=None):
-        obj=cls(cfg,fees,actions,delistings,rights_stress)
+    def restore(cls,cfg,fees,state,actions=None,delistings=None,rights_stress=None,exposure_cap=1.):
+        obj=cls(cfg,fees,actions,delistings,rights_stress,exposure_cap)
         for k in ('delisting_count','delisting_pnl','delisting_wins','delisting_profit','delisting_loss'):
             setattr(obj,k,state.get(k,0))
         obj.receivables=list(state['receivables']);obj.dividend_credit=dict(state['dividend_credit'])
