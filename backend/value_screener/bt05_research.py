@@ -126,6 +126,10 @@ def rankings(db,lo,hi):
         result.setdefault(day,{}).setdefault(k,[]).append(code)
     return result
 
+def random_rank(codes,day,seed):
+    """Deterministic permutation of the same daily signal pool, never future bars."""
+    return sorted(codes,key=lambda code:(hashlib.sha256(f"{seed}|{day.isoformat()}|{code}".encode()).digest(),code))
+
 def load_fees(path,cfg,start,end):
     if path is None:return FeeSchedule.fixed(cfg),None
     h=sha256(path);doc=bt04.json_file(path)
@@ -210,6 +214,9 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
     min_density=getattr(args,"min_reversal_signals",None)
     if min_density is not None and (type(min_density) is not int or min_density not in (5,10,15,20) or selected!=(REVERSAL,)):
         raise ValueError("Fixed reversal density study only")
+    random_seed=getattr(args,"random_rank_seed",None)
+    if random_seed is not None and (type(random_seed) is not int or random_seed not in (11,23,37,53,71) or selected!=(REVERSAL,)):
+        raise ValueError("Fixed rank randomization pilot only")
     entry_delay=getattr(args,"entry_delay_sessions",0)
     if type(entry_delay) is not int or entry_delay not in (0,1):raise ValueError('Invalid research entry delay')
     exposure_cap=getattr(args,"exposure_cap",1.)
@@ -268,6 +275,9 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
         if entry_delay:
             contract["entry_delay_sessions"]=entry_delay
             contract["limitations"].append("one_extra_exchange_session_signal_delay")
+        if random_seed is not None:
+            contract["random_rank_seed"]=random_seed
+            contract["limitations"].append("random_rank_within_unchanged_signal_pool_not_random_universe")
         rid=identity(contract);manifest=out/"run.json";record={"run_id":rid,**contract}
         if manifest.exists():
             if bt04.json_file(manifest)!=record:raise ValueError("BT05 run identity changed; use new directory")
@@ -299,6 +309,9 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
                     raise ValueError("Missing earlier checkpoint")
                 started=time.monotonic();records={k:[] for k in selected}
                 ranked=rankings(db,days[0],days[-1])
+                if random_seed is not None:
+                    for day,by_strategy in ranked.items():
+                        if REVERSAL in by_strategy:by_strategy[REVERSAL]=random_rank(by_strategy[REVERSAL],day,random_seed)
                 if min_density is not None:
                     for by_strategy in ranked.values():
                         if len(by_strategy.get(REVERSAL,[]))<min_density:by_strategy[REVERSAL]=[]
@@ -349,6 +362,7 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
         if exposure_cap!=1.:
             summary["exposure_cap"]=exposure_cap
         if entry_delay:summary["entry_delay_sessions"]=entry_delay
+        if random_seed is not None:summary["random_rank_seed"]=random_seed
         dest=out/"summary.json"
         if dest.exists():
             if bt04.json_file(dest)!=summary:raise ValueError("BT05 summary differs")
