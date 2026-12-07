@@ -31,7 +31,7 @@ function reconcile(x:ResearchResult):boolean{
   if(x.monthly.length!==months.size)return false;
   return [...months.entries()].every(([month,row],i)=>x.monthly[i].month===month&&(row.start>0?close(x.monthly[i].return,row.end/row.start-1):x.monthly[i].return===null));
 }
-function valid(x:ResearchResult,id:string):boolean{
+export function validResearchResult(x:ResearchResult,id:string):boolean{
   return !!x&&x.strategy_id===id&&!!x.code_sha256&&Object.keys(x.code_sha256).length>0&&Object.values(x.code_sha256).every(hash)&&hash(x.run_id)&&hash(x.source_summary_sha256)
     &&day(x.start)&&day(x.end)&&day(x.actual_first_day)&&day(x.actual_last_day)&&x.start<=x.actual_first_day&&x.actual_last_day<=x.end
     &&Number.isInteger(x.sessions)&&x.sessions>=2&&x.sessions<=10000&&finite(x.initial_cash)&&x.initial_cash>0
@@ -68,7 +68,7 @@ export async function readResearchResult(id:string):Promise<{result:ResearchResu
       if(read!==stat.size)throw Error("Publication changed");
       const doc=JSON.parse(bytes.subarray(0,read).toString("utf8"));
       if(doc.schema!=="ashare-backtest-research-v1"||doc.formal_backtest_ready!==false||!doc.results
-        ||Object.keys(doc.results).length!==IDS.size||![...IDS].every(k=>valid(doc.results[k],k)))throw Error("Invalid publication");
+        ||Object.keys(doc.results).length!==IDS.size||![...IDS].every(k=>validResearchResult(doc.results[k],k)))throw Error("Invalid publication");
       return {result:doc.results[id] as ResearchResult,unavailable:false};
     }finally{await f.close();}
   }catch(e){

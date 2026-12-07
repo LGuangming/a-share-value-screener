@@ -7,7 +7,7 @@ const password=randomBytes(3).toString("hex"),secret=randomBytes(32).toString("h
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function server(configured,run){
   const env={...process.env,NODE_ENV:"production"};
-  delete env.SITE_ACCESS_PASSWORD;delete env.SITE_SESSION_SECRET;
+  delete env.SITE_ACCESS_PASSWORD;delete env.SITE_SESSION_SECRET;delete env.BACKTEST_PARAMETER_QUEUE_ENABLED;delete env.BACKTEST_PARAMETER_QUEUE_ROOT;
   if(configured){env.SITE_ACCESS_PASSWORD=password;env.SITE_SESSION_SECRET=secret;}
   const child=spawn(process.execPath,["node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port",String(port)],{env,stdio:["ignore","inherit","inherit"]});
   try{
@@ -64,6 +64,12 @@ const post=(path,fields,extra={})=>req(path,{method:"POST",headers:{"content-typ
     const cookie=setCookie.split(";")[0];
     const resumed=await req("/login?next=%2Fmethodology",{headers:{cookie}});
     assert.equal(resumed.status,303);assert.equal(resumed.headers.get("location"),"/methodology");
+    assert.equal((await req("/api/backtest/jobs?job_id="+"a".repeat(64))).status,401);
+    assert.equal((await req("/api/backtest/jobs?job_id="+"a".repeat(64),{headers:{cookie}})).status,503);
+    const queuePost=await req("/api/backtest/jobs",{method:"POST",headers:{cookie,origin:base,"content-type":"application/json"},body:"{}"});
+    assert.equal(queuePost.status,503);assert.equal((await queuePost.json()).error,"QUEUE_DISABLED");
+    const crossQueue=await req("/api/backtest/jobs",{method:"POST",headers:{cookie,origin:"https://external.invalid","content-type":"application/json"},body:"{}"});
+    assert.equal(crossQueue.status,403);
     const allowed=await req("/api/research/search",{headers:{cookie}});assert.equal(allowed.status,200);
     assert.match(allowed.headers.get("cache-control")||"",/no-store/);
     assert.equal((await req("/methodology",{headers:{cookie}})).status,200);

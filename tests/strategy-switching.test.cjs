@@ -629,3 +629,44 @@ test("research result reader isolates strategies, preserves negative returns and
     fs.rmSync(root,{recursive:true,force:true});
   }
 });
+
+test("P1 portfolio parameter contract rejects unsupported execution settings and maps exact args",()=>{
+  const {validateParameterRequest:v,workerArguments:a}=loadV4Module("lib/backtest-parameter-contract.ts");
+  const p={strategy_id:"oversold_reversion_v0",initial_cash:100000,holding_sessions:10,max_positions:5,exposure_cap_percent:40,stop_loss_percent:null,min_reversal_signals:10};
+  assert.deepEqual(a(v(p)),["run","oversold_reversion_v0","100000","10","5","40","none","10"]);
+  for(const change of [{strategy_id:"netnet_v1"},{initial_cash:"100000"},{holding_sessions:21},{max_positions:0},{exposure_cap_percent:30},{stop_loss_percent:0},{min_reversal_signals:7},{strategy_id:"ma_trend_research_v0"},{date:"2026-12-01"},{args:["evil"]}])assert.throws(()=>v({...p,...change}));
+  assert.throws(()=>v(null));
+  assert.equal(v({...p,strategy_id:"ma_trend_research_v0",min_reversal_signals:null}).strategy_id,"ma_trend_research_v0");
+});
+test("P1 queue is disabled by default, deduplicates requests and enforces pending capacity",async()=>{
+  const ts=require("typescript"),os=require("node:os");
+  const m={exports:{}},contract=loadV4Module("lib/backtest-parameter-contract.ts");
+  new Function("module","exports","require",ts.transpileModule(read("lib/backtest-parameter-queue.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(m,m.exports,(id)=>id==="server-only"?{}:id==="./backtest-parameter-contract"?contract:require(id));
+  const q=m.exports,root=fs.mkdtempSync(path.join(os.tmpdir(),"ashare-queue-test-"));
+  const saved=[process.env.BACKTEST_PARAMETER_QUEUE_ENABLED,process.env.BACKTEST_PARAMETER_QUEUE_ROOT];
+  const p={strategy_id:"oversold_reversion_v0",initial_cash:100000,holding_sessions:10,max_positions:5,exposure_cap_percent:40,stop_loss_percent:null,min_reversal_signals:10};
+  try{
+    delete process.env.BACKTEST_PARAMETER_QUEUE_ENABLED;
+    process.env.BACKTEST_PARAMETER_QUEUE_ROOT=root;
+    assert.equal(q.queueEnabled(),false);
+    await assert.rejects(q.submitJob(p),/QUEUE_DISABLED/);
+    fs.mkdirSync(path.join(root,"requests"));fs.mkdirSync(path.join(root,"statuses"));
+    process.env.BACKTEST_PARAMETER_QUEUE_ENABLED="1";
+    const a=await q.submitJob(p);assert.equal(a.state,"queued");assert.equal(a.reused,false);
+    const b=await q.submitJob(p);assert.equal(b.job_id,a.job_id);assert.equal(b.reused,true);
+    assert.equal((await q.getJob(a.job_id)).state,"queued");
+    assert.equal((await q.listJobs()).length,1);
+    const c=await q.submitJob({...p,initial_cash:200000});assert.notEqual(c.job_id,a.job_id);
+    await assert.rejects(q.submitJob({...p,initial_cash:300000}),/QUEUE_FULL/);
+    fs.writeFileSync(path.join(root,"statuses",a.job_id+".json"),JSON.stringify({job_id:a.job_id,state:"completed",run_id:"a".repeat(64),formal_backtest_ready:false}));
+    assert.equal((await q.getJob(a.job_id)).run_id,"a".repeat(64));
+    fs.mkdirSync(path.join(root,"results"));fs.writeFileSync(path.join(root,"results",a.job_id+".json"),JSON.stringify({schema:"ashare-backtest-job-result-v1",job_id:a.job_id,run_id:"a".repeat(64),formal_backtest_ready:false,result:{}}));
+    assert.equal((await q.readJobProjection(a.job_id)).job.run_id,"a".repeat(64));
+    assert.equal(await q.readJobProjection(c.job_id),null);
+    assert.equal((await q.submitJob({...p,initial_cash:300000})).state,"queued");
+    await assert.rejects(q.getJob("../bad"),/INVALID_JOB_ID/);
+  }finally{
+    for(const [i,k] of ["BACKTEST_PARAMETER_QUEUE_ENABLED","BACKTEST_PARAMETER_QUEUE_ROOT"].entries())if(saved[i]===undefined)delete process.env[k];else process.env[k]=saved[i];
+    fs.rmSync(root,{recursive:true,force:true});
+  }
+});

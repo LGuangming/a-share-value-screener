@@ -6,8 +6,9 @@ import {useTransition} from "react";
 import {ArrowUpRight,Database} from "lucide-react";
 import {findStrategy,strategies,requirementLabels} from "@/lib/strategies";
 import BacktestConfig from "@/components/backtest-config";
+import BacktestParameterWorkspace from "@/components/backtest-parameter-workspace";
 
-export default function BacktestStrategyPanel({initialId,researchAvailable=false}:{initialId:string;researchAvailable?:boolean}){
+export default function BacktestStrategyPanel({initialId,researchAvailable=false,parameterEnabled=false}:{initialId:string;researchAvailable?:boolean;parameterEnabled?:boolean}){
   const router=useRouter();
   const [pending,startTransition]=useTransition();
   const active=findStrategy(initialId)??strategies[0];
@@ -30,7 +31,7 @@ export default function BacktestStrategyPanel({initialId,researchAvailable=false
       <div>历史回测状态：<strong>{pending?"正在切换策略":researchAvailable?"研究结果已发布 · 未正式认证":"结果待发布"}</strong></div>
       <Link className="inline-link" href={"/strategies/"+encodeURIComponent(active.id)}>查看策略参数 <ArrowUpRight size={14}/></Link>
     </div>
-    <BacktestConfig strategy={active}/>
+    {parameterEnabled&&(active.id==="ma_trend_research_v0"||active.id==="oversold_reversion_v0")?<BacktestParameterWorkspace key={active.id} strategyId={active.id}/>:<BacktestConfig strategy={active}/>}
     <section className="backtest-data-requirements">
       <h3><Database size={15}/> 所选策略数据要求</h3>
       <div>{active.requirements.map(req=><span key={req}>{requirementLabels[req]??req}</span>)}</div>
