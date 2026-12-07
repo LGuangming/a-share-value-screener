@@ -112,4 +112,18 @@ class DiagnosticSQLTests(unittest.TestCase):
         self.assertIsNone(row[5])
         db.close()
 
+    def test_delayed_signal_sql_month_boundary(self):
+        tree=ast.parse((ROOT/"backend/value_screener/bt05_research.py").read_text())
+        queries=[n.value for n in ast.walk(tree) if isinstance(n,ast.Constant) and isinstance(n.value,str)]
+        create=next(q for q in queries if q.startswith("CREATE TEMP TABLE delay_calendar"))
+        shift=next(q for q in queries if q.startswith("CREATE TEMP TABLE delayed_signals"))
+        db=duckdb.connect()
+        ds=[date(2024,1,31),date(2024,2,1),date(2024,2,2)]
+        db.execute("CREATE TABLE signals(strategy VARCHAR,day DATE,code VARCHAR,score DOUBLE)")
+        db.execute("INSERT INTO signals VALUES ('S',?,'A',2.),('S',?,'B',1.),('S',?,'C',9.)",[ds[0],ds[0],ds[2]])
+        db.execute(create,[ds[:-1],ds[1:]])
+        db.execute(shift)
+        self.assertEqual(db.execute("SELECT day,code,score FROM delayed_signals ORDER BY day,score DESC").fetchall(),[(ds[1],"A",2.),(ds[1],"B",1.)])
+        db.close()
+
 if __name__=="__main__":unittest.main()
