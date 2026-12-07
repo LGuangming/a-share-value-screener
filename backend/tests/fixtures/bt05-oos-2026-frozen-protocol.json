@@ -1,0 +1,42 @@
+{
+  "status": "FROZEN_RESEARCH_PROTOCOL_NOT_CERTIFIED",
+  "formal_backtest_ready": false,
+  "reference_run_id": "a2445b83ea651d15f655e9ca9d7f655bc9281d7bf35849107e2a5941768b474a",
+  "historical_signal_run_id": "bf9604424fc9c55f186d2e1510f45e573046e7f52e89346be47d6d9ca973ab96",
+  "strategy": "oversold_reversion_v0",
+  "min_reversal_signals": 10,
+  "exposure_cap": 0.4,
+  "holding_sessions": 10,
+  "max_positions": 5,
+  "stop_loss_rate": null,
+  "entry_delay_sessions": 0,
+  "initial_cash": 100000,
+  "lot_size": 100,
+  "commission_rate": 0.0003,
+  "min_commission": 5,
+  "sell_tax_rate": 0.0005,
+  "slippage_rate": 0.0005,
+  "strict_tradeability": true,
+  "development_through": "2025-12-31",
+  "evaluation_from": "2026-01-01",
+  "evaluation_end_policy": "latest_contiguous_verified_exchange_session_not_selected_by_return",
+  "max_drawdown_objective": 0.2,
+  "primary_metrics": [
+    "total_return",
+    "annualized_return",
+    "max_drawdown",
+    "economic_profit_factor",
+    "economic_win_rate",
+    "closed_trades",
+    "fees_paid",
+    "sharpe_zero_rf"
+  ],
+  "required_before_execution": [
+    "verified_2026_exchange_calendar",
+    "matching_market_security_receipts",
+    "raw_dividend_coverage",
+    "updated_corporate_action_and_delisting_evidence",
+    "frozen_signal_engine_hashes"
+  ],
+  "holdout_policy": "no_parameter_retuning_using_2026_performance; 2026 historical holdout not prospective live validation"
+}
