@@ -210,6 +210,8 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
     min_density=getattr(args,"min_reversal_signals",None)
     if min_density is not None and (type(min_density) is not int or min_density not in (5,10,15,20) or selected!=(REVERSAL,)):
         raise ValueError("Fixed reversal density study only")
+    entry_delay=getattr(args,"entry_delay_sessions",0)
+    if type(entry_delay) is not int or entry_delay not in (0,1):raise ValueError('Invalid research entry delay')
     exposure_cap=getattr(args,"exposure_cap",1.)
     if type(exposure_cap) not in (float,int) or exposure_cap not in (.2,.4,.6,.8,1.):
         raise ValueError("Fixed exposure sensitivity grid only")
@@ -225,6 +227,12 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
         mf,sf,inputs=bt04.receipts(db,market,security,sessions)
         if inputs!=source["inputs"]:raise ValueError("BT03 inputs differ from BT04")
         hashes=signal_store(db,signals,source,sessions)
+        if entry_delay:
+            # Move each signal to the following exchange close. Its order and density remain frozen.
+            db.execute("CREATE TEMP TABLE delay_calendar AS SELECT unnest(?::DATE[]) AS day,unnest(?::DATE[]) AS next_day",[sessions[:-1],sessions[1:]])
+            db.execute("CREATE TEMP TABLE delayed_signals AS SELECT strategy,next_day AS day,code,score FROM signals JOIN delay_calendar USING(day)")
+            db.execute("DROP TABLE signals")
+            db.execute("ALTER TABLE delayed_signals RENAME TO signals")
         contract={"version":1,"status":STATUS,"formal_backtest_ready":False,
             "bt04_run_id":source["run_id"],"signals":hashes,"inputs":inputs,
             "start":args.start.isoformat(),"end":args.end.isoformat(),"config":asdict(cfg),"strategies":list(selected),
@@ -257,6 +265,9 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
         if exposure_cap!=1.:
             contract["exposure_cap"]=exposure_cap
             contract["limitations"].append("entry_exposure_cap_no_forced_rebalancing")
+        if entry_delay:
+            contract["entry_delay_sessions"]=entry_delay
+            contract["limitations"].append("one_extra_exchange_session_signal_delay")
         rid=identity(contract);manifest=out/"run.json";record={"run_id":rid,**contract}
         if manifest.exists():
             if bt04.json_file(manifest)!=record:raise ValueError("BT05 run identity changed; use new directory")
@@ -337,6 +348,7 @@ def run_locked(args,market,security,signals,scratch,out,cfg):
             summary["min_reversal_signals"]=min_density
         if exposure_cap!=1.:
             summary["exposure_cap"]=exposure_cap
+        if entry_delay:summary["entry_delay_sessions"]=entry_delay
         dest=out/"summary.json"
         if dest.exists():
             if bt04.json_file(dest)!=summary:raise ValueError("BT05 summary differs")
