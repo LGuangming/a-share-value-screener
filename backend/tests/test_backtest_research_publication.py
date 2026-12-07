@@ -40,6 +40,10 @@ class TestResearchPublication(unittest.TestCase):
             result = mod.export_run(root)
             self.assertLess(result[ids[0]]["metrics"]["total_return"],0)
             self.assertGreater(result[ids[1]]["metrics"]["total_return"],0)
+            selections = [f"{k}={rid}={root}" for k in ids]
+            self.assertEqual(mod.select_runs(selections), result)
+            with self.assertRaisesRegex(ValueError,"Selected run identity mismatch"):
+                mod.select_runs([f"{ids[0]}={'f'*64}={root}",selections[1]])
             self.assertAlmostEqual(result[ids[0]]["monthly"][0]["return"],-.1)
             body["records"][ids[0]][0]["equity"]["equity"]=99
             save("month-2025-01.json",{"body":body,"sha256":h})

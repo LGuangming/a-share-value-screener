@@ -31,7 +31,7 @@ export default function BacktestResearchResults({result:r}:{result:ResearchResul
     <details><summary>实际运行参数、来源及限制</summary>
       <p>初始资金：{num(r.initial_cash)} 元；请求区间：{r.start} — {r.end}</p>
       <p style={{overflowWrap:"anywhere"}}>运行 ID：{r.run_id}<br/>源摘要 SHA-256：{r.source_summary_sha256}</p>
-      <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify({config:r.config,fee_periods:r.fee_periods,code_sha256:r.code_sha256},null,2)}</pre>
+      <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify({config:r.config,policy:r.policy??{},fee_periods:r.fee_periods,code_sha256:r.code_sha256},null,2)}</pre>
       <ul>{r.limitations.map((x,i)=><li key={i}>{x}</li>)}</ul>
       <p>过期估值记录：{num(m.stale_mark_count)}；阻断买入：{num(m.blocked_buys)}；阻断卖出尝试：{num(m.blocked_sell_attempts)}。</p>
     </details>

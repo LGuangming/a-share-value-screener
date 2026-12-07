@@ -5,8 +5,8 @@
 1. 确认 VPS 实际 BT05 完成运行目录（run.json、summary.json、所有 month-YYYY-MM.json）。本适配器仅支持 BT05_ENGINEERING_ONLY_NOT_CERTIFIED 及 hash-linked checkpoint 格式；其它运行格式不得强行转换。
 2. 从生产 Compose 确认 web 容器 /data/archive 的真实宿主机挂载源（docker inspect）。运行目录及归档路径须显式指定，不扫描或自动挑选最佳收益。
 3. 使用本分支 Python 标准库脚本，先 dry-run：
-   python3 ops/vps-control/export-backtest-research.py --run /actual/completed/run --archive /actual/archive
-   若两策略来自不同运行，可重复 --run（仅接受互不重复的策略集合）。必须同时提供 MA20/50 与超跌反转，包括亏损结果。
+   python3 ops/vps-control/export-backtest-research.py --select ma_trend_research_v0=RUN_ID_1=/actual/trend/run --select oversold_reversion_v0=RUN_ID_2=/actual/reversal/run --archive /actual/archive
+   每个策略必须使用独立的 --select 参数，指定确切运行 ID 和路径。必须同时提供 MA20/50 与超跌反转，包括亏损结果。
 4. 核对来源 run ID、日期、实际配置、绩效与研究报告一致，再附加 --publish，原子写入 archive/backtest-publication/v1/results.json。目录需允许 web 容器 uid 10001 读取；仅发布派生结果，不发布原始数据、密钥或日志。
 5. 部署已通过 CI 的 web 镜像，通过站点密码登录分别访问 /backtest?strategy=ma_trend_research_v0 和 /backtest?strategy=oversold_reversion_v0，核对收益、回撤、月度记录、期末持仓、策略切换及无数据页面。
 6. 回滚：移走 results.json（保留审计副本），页面安全退回待发布。无 DB migration、无新服务、无回测执行任务、无生产发布自动触发。
