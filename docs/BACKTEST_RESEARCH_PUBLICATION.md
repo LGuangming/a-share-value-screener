@@ -19,3 +19,9 @@
 - JSON publication is intentionally local to the existing archive mount. No raw market data or engine checkpoint is served.
 
 - 不用当前策略注册表版本冒充历史版本：运行 ID 与实际代码文件 SHA-256 作为追溯标识。
+
+## Explicit initial run selection (research, not recommended parameters)
+- MA20/50: I4 reference run d8af2c38be6ba48038cebcd816ba563afb286cc0780338c7f7a3a9bd3fb3d36d, hold 10 / max positions 5 / stop 5%, control issue #143. Severe losses must remain visible.
+- Oversold: control issue #161, run a2445b83ea651d15f655e9ca9d7f655bc9281d7bf35849107e2a5941768b474a, min daily signal density 10 / exposure cap 40%; parameter experiment, not independent out-of-sample validation. Not a like-for-like parameter comparison.
+- The source paths and IDs are fixed in ops/research/audit-backtest-publication.py. Its generic-worker receipt validates both without modifying production.
+- Publishing requires explicit --select STRATEGY=RUN_ID=ABSOLUTE_RUN_DIRECTORY for each strategy. No automatic selection by highest return.

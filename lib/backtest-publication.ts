@@ -6,7 +6,7 @@ import { join } from "node:path";
 type Point={day:string;equity:number;cash:number;positions:number;drawdown:number};
 type Trade={ts_code:string;entry_day:string;exit_day:string;shares:number;entry_price:number;exit_price:number;net_pnl:number;fees:number;held_sessions:number};
 type Holding={ts_code:string;size:number;entry_day:string;entry_price:number};
-export type ResearchResult={strategy_id:string;code_sha256:Record<string,string>;run_id:string;start:string;end:string;actual_first_day:string;actual_last_day:string;sessions:number;initial_cash:number;metrics:Record<string,number|null>;config:Record<string,unknown>;fee_periods:unknown;limitations:string[];source_summary_sha256:string;equity:Point[];monthly:{month:string;return:number|null}[];trades:Trade[];holdings:Holding[]};
+export type ResearchResult={strategy_id:string;code_sha256:Record<string,string>;run_id:string;start:string;end:string;actual_first_day:string;actual_last_day:string;sessions:number;initial_cash:number;metrics:Record<string,number|null>;config:Record<string,unknown>;fee_periods:unknown;policy?:Record<string,unknown>;limitations:string[];source_summary_sha256:string;equity:Point[];monthly:{month:string;return:number|null}[];trades:Trade[];holdings:Holding[]};
 const IDS=new Set(["ma_trend_research_v0","oversold_reversion_v0"]);
 const MAX=8*1024*1024;
 const finite=(v:unknown):v is number=>typeof v==="number"&&Number.isFinite(v);

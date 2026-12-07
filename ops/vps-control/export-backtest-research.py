@@ -108,22 +108,28 @@ def export_run(root):
         require(len(result["holdings"]) == metrics["open_positions"], "Holdings count mismatch")
         result.update(strategy_id=k, run_id=rid, code_sha256=run["code_sha256"], start=run["start"], end=run["end"],
                       sessions=sessions, initial_cash=cash, config=run["config"], fee_periods=run["fee_periods"],
-                      limitations=run["limitations"], source_summary_sha256=hashlib.sha256((root/"summary.json").read_bytes()).hexdigest(),
+                      limitations=run["limitations"], policy={key:run[key] for key in ("min_reversal_signals","exposure_cap","action_policy","delisting_policy","bt04_run_id","action_input_sha256","delisting_input_sha256","fee_input_sha256") if key in run}, source_summary_sha256=hashlib.sha256((root/"summary.json").read_bytes()).hexdigest(),
                       actual_first_day=points[0]["day"],actual_last_day=points[-1]["day"])
+    return results
+
+def select_runs(selections):
+    results = {}
+    for item in selections:
+        strategy, rid, path = item.split("=", 2)
+        require(strategy in STRATEGIES and strategy not in results and re.fullmatch(r"[0-9a-f]{64}", rid), "Invalid explicit selection")
+        run = export_run(Path(path))
+        require(strategy in run and run[strategy]["run_id"] == rid, "Selected run identity mismatch")
+        results[strategy] = run[strategy]
+    require(set(results) == STRATEGIES, "Initial release requires both technical strategies")
     return results
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--run", type=Path, action="append", required=True, help="Explicit BT05 run directory; no discovery")
+    p.add_argument("--select", action="append", required=True, help="STRATEGY=RUN_ID=ABSOLUTE_RUN_DIRECTORY; no discovery")
     p.add_argument("--archive", type=Path, required=True, help="Existing production archive bind source")
     p.add_argument("--publish", action="store_true", help="Without this flag validate only")
     a = p.parse_args()
-    results = {}
-    for root in a.run:
-        for key, item in export_run(root).items():
-            require(key not in results, "Duplicate strategy; explicitly select one run per strategy")
-            results[key] = item
-    require(set(results) == STRATEGIES, "Initial release requires both technical strategies")
+    results = select_runs(a.select)
     payload = json.dumps({"schema":SCHEMA,"formal_backtest_ready":False,"results":results},
                          ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
     require(len(payload) <= MAX_BYTES, "Publication too large")
