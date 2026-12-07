@@ -31,6 +31,8 @@ jobs:
           python -m py_compile ops/research/audit-bt05-known-2026-archives.py ops/research/audit-bt05-gap-windows.py ops/research/audit-bt05-residual-terms.py
           python -m py_compile ops/research/audit-bt05-gap-settlement-feasibility.py ops/research/list-bt05-null-cash-disclosure-keys.py ops/research/build-bt05-differential-overlay.py
           python -m py_compile ops/research/audit-bt05-oos-raw-snapshot.py ops/research/build-bt05-pure-transfer-overlay.py
+          python -m py_compile ops/research/audit-bt05-oos-calendar-limits.py ops/research/run-bt05-cumulative-overlay-replay.py
+          python -m json.tool backend/tests/fixtures/bt05-2026-sse-scheduled-calendar.json > /dev/null
           python -m compileall -q backend/value_screener
           PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_bt05_rights_stress.py
 
