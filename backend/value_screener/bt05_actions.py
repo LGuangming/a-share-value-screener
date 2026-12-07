@@ -79,7 +79,7 @@ def provider_document(path,expected_hash):
                 from decimal import Decimal,ROUND_HALF_UP
                 import re
                 prior=row.get("prior_close")
-                if (row["kind"]!="cash_only" or multiplier!=1 or not 0<gross<.005
+                if (row["kind"]!="cash_only" or multiplier!=1 or not 0<gross<=.005
                         or type(prior) not in (int,float) or not isfinite(prior) or prior<=gross
                         or row["factor_before"]!=row["factor_after"]
                         or not isclose(observed,1.,rel_tol=0,abs_tol=1e-12)
