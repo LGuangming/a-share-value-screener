@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Single-job, unprivileged consumer for the P1 local request spool."""
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import tempfile
+
+SCHEMA="ashare-backtest-parameter-v1"
+PROFILE="bt05_fixed_evidence_2020_2025"
+REVISION="1ef512f0113f7e8e5cbbc72c0d2b077e827819ea"
+ENTRY="ops/research/run-backtest-parameter-v1.py"
+TREND="ma_trend_research_v0"
+REVERSAL="oversold_reversion_v0"
+FIELDS=("strategy_id","initial_cash","holding_sessions","max_positions","exposure_cap_percent","stop_loss_percent","min_reversal_signals")
+ID=re.compile(r"[a-f0-9]{64}")
+TERMINAL={"completed","failed","interrupted"}
+MAX=4096
+LIMIT=100
+
+def require(condition,reason):
+    if not condition:
+        raise ValueError(reason)
+
+def identity(x):
+    return hashlib.sha256(json.dumps(x,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
+
+def integer(v,lo,hi):
+    return type(v) is int and lo<=v<=hi
+
+def validate(p):
+    require(type(p) is dict and set(p)==set(FIELDS),"FIELDS")
+    require(p["strategy_id"] in (TREND,REVERSAL),"STRATEGY")
+    require(integer(p["initial_cash"],10000,10000000) and integer(p["holding_sessions"],5,20)
+            and integer(p["max_positions"],1,10),"RANGE")
+    cap,stop,density=(p[k] for k in FIELDS[4:])
+    require(type(cap) is int and cap in (20,40,60,80,100),"CAP")
+    require(stop is None or integer(stop,1,20),"STOP")
+    require(density is None or (p["strategy_id"]==REVERSAL and type(density) is int and density in (5,10,15,20)),"DENSITY")
+    return {k:p[k] for k in FIELDS}
+
+def arguments(p):
+    return ["run",*[str(p[k]) if p[k] is not None else "none" for k in FIELDS]]
+
+def job_id(p):
+    return identity([SCHEMA,PROFILE,REVISION,p])
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+def read_json(path):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,"rb") as f:
+        s=os.fstat(f.fileno())
+        require(stat.S_ISREG(s.st_mode) and 0<s.st_size<=MAX,"UNSAFE_FILE")
+        data=f.read(MAX+1)
+        require(len(data)==s.st_size,"FILE_CHANGED")
+    return json.loads(data)
+
+def request(path):
+    d=read_json(path)
+    require(type(d) is dict and set(d)=={"schema","profile","engine_revision","job_id","parameters","args","submitted_at","formal_backtest_ready"},"REQUEST_FIELDS")
+    p=validate(d["parameters"]);i=job_id(p)
+    require(d["schema"]==SCHEMA and d["profile"]==PROFILE and d["engine_revision"]==REVISION
+            and d["job_id"]==i==path.stem and d["args"]==arguments(p) and d["formal_backtest_ready"] is False,"REQUEST_IDENTITY")
+    require(type(d["submitted_at"]) is str and len(d["submitted_at"])<=40,"TIMESTAMP")
+    require(datetime.fromisoformat(d["submitted_at"].replace("Z","+00:00")).tzinfo is not None,"TIMESTAMP")
+    return p
+
+def safe_dir(path):
+    require(path.is_absolute() and path.resolve(strict=True)==path and path.is_dir(),"UNSAFE_DIRECTORY")
+    return path
+
+def status(path,i):
+    try:d=read_json(path)
+    except FileNotFoundError:return None
+    require(type(d) is dict and d.get("job_id")==i and d.get("state") in TERMINAL|{"running"} and d.get("formal_backtest_ready") is False,"STATUS_IDENTITY")
+    if d["state"]=="completed":require(type(d.get("run_id")) is str and ID.fullmatch(d["run_id"]),"RUN_ID")
+    return d["state"]
+
+def publish(path,i,state,**fields):
+    d={"job_id":i,"state":state,"formal_backtest_ready":False,"updated_at":now(),**fields}
+    fd,name=tempfile.mkstemp(prefix=".status-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:
+            json.dump(d,f,separators=(",",":"),allow_nan=False);f.write("\n")
+            f.flush();os.fchmod(f.fileno(),0o640);os.fsync(f.fileno())
+        os.replace(name,path)
+        dirfd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:os.fsync(dirfd)
+        finally:os.close(dirfd)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+def expected_params(p):
+    return {"strategy":"REVERSAL" if p["strategy_id"]==REVERSAL else "TREND","initial_cash":p["initial_cash"],
+            "holding_sessions":p["holding_sessions"],"max_positions":p["max_positions"],
+            "exposure_cap":p["exposure_cap_percent"]/100,
+            "stop_loss_rate":None if p["stop_loss_percent"] is None else p["stop_loss_percent"]/100,
+            "min_reversal_signals":p["min_reversal_signals"]}
+
+def verify_report(out,p):
+    d=read_json(out/"report.json")
+    require(d["status"]=="PARAMETER_RUN_COMPLETED_NOT_CERTIFIED" and d["formal_backtest_ready"] is False and d["sessions"]==1338,"REPORT_STATE")
+    require(d["parameters"]==expected_params(p),"REPORT_PARAMETERS")
+    require(type(d["run_id"]) is str and ID.fullmatch(d["run_id"]),"REPORT_RUN_ID")
+    require(type(d["metrics"]) is dict and all(v is None or (type(v) in (float,int) and math.isfinite(v)) for v in d["metrics"].values()),"REPORT_METRICS")
+    require(set(("total_return","annualized_return","max_drawdown","closed_trades"))<=set(d["metrics"]),"REPORT_METRICS")
+    return d["run_id"]
+
+def execute(engine,python,research,out,p):
+    env={"PATH":"/usr/bin:/bin","ASHARE_SOURCE_ROOT":str(engine),"ASHARE_JOB_OUTPUT":str(out),
+         "ASHARE_RESEARCH_INPUT":str(research),"HOME":str(out),"TMPDIR":str(out),"LANG":"C.UTF-8"}
+    # No browser-provided executable, environment, path or shell.
+    subprocess.run([str(python),"-I","-B",str(engine/ENTRY),*arguments(p)],
+                   cwd=out,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL,timeout=1800,check=True)
+
+def consume(root,engine,python,research,runner=execute):
+    requests,statuses,work=(safe_dir(root/k) for k in ("requests","statuses","work"))
+    # The lock and outputs are worker-only; requests are untrusted.
+    fd=os.open(work/".consumer.lock",os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,"r+") as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:return "BUSY"
+        paths=sorted(x for x in requests.iterdir() if x.suffix==".json" and ID.fullmatch(x.stem))
+        require(len(paths)<=LIMIT,"HISTORY_LIMIT")
+        pending=[]
+        for path in paths:
+            i=path.stem;s=statuses/path.name;state=status(s,i)
+            if state=="running":
+                # An interrupted previous execution is never automatically retried.
+                publish(s,i,"interrupted",error_code="WORKER_INTERRUPTED")
+            elif state is None:pending.append(path)
+        require(len(pending)<=2,"PENDING_LIMIT")
+        if not pending:return "IDLE"
+        path=pending[0];i=path.stem;s=statuses/path.name
+        try:p=request(path)
+        except (ValueError,OSError,KeyError,TypeError):
+            publish(s,i,"failed",error_code="INVALID_REQUEST");return "INVALID_REQUEST"
+        out=work/i
+        if out.exists() or out.is_symlink():
+            publish(s,i,"interrupted",error_code="OUTPUT_ALREADY_EXISTS");return "INTERRUPTED"
+        out.mkdir(mode=0o700)
+        publish(s,i,"running")
+        try:
+            runner(engine,python,research,out,p)
+            rid=verify_report(out,p)
+        except subprocess.TimeoutExpired:
+            publish(s,i,"failed",error_code="TIMEOUT");return "FAILED"
+        except subprocess.CalledProcessError:
+            publish(s,i,"failed",error_code="ENGINE_EXIT_NONZERO");return "FAILED"
+        except Exception:
+            publish(s,i,"failed",error_code="ENGINE_OR_REPORT_INVALID");return "FAILED"
+        publish(s,i,"completed",run_id=rid)
+        return "COMPLETED"
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ("root","engine","python","research"):p.add_argument("--"+k,type=Path,required=True)
+    a=p.parse_args()
+    # Administrative configuration only. Never expose these arguments through HTTP.
+    require(os.geteuid()!=0,"RUN_AS_UNPRIVILEGED_USER")
+    root=safe_dir(a.root);engine=safe_dir(a.engine);research=safe_dir(a.research)
+    require(a.python.is_absolute() and a.python.is_file() and (engine/ENTRY).is_file(),"RUNTIME")
+    print(consume(root,engine,a.python,research))
+
+if __name__=="__main__":main()
