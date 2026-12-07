@@ -36,6 +36,7 @@ jobs:
           python -m py_compile ops/research/build-bt03-oos-snapshot-market.py ops/research/audit-bt05-oos-security-dividend-inputs.py
           python -m py_compile ops/research/audit-bt05-oos-listing-factor-transitions.py
           python -m py_compile ops/research/audit-bt05-oos-namechange-intervals.py
+          python -m py_compile ops/research/build-bt05-oos-namechange-candidates.py
           python -m compileall -q backend/value_screener
           PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_bt05_rights_stress.py
 
