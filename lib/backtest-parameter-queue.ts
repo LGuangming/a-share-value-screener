@@ -37,6 +37,7 @@ async function requestAt(requests:string,id:string):Promise<RequestRecord|null>{
   try{
     const d=await readBounded(join(requests,id+".json"));
     const p=validateParameterRequest(d.parameters);
+    if(typeof d.submitted_at!=="string"||!Number.isFinite(Date.parse(d.submitted_at)))fail("QUEUE_INVALID_RECORD");
     if(d.schema!==PARAMETER_SCHEMA||d.profile!==PARAMETER_PROFILE||d.engine_revision!==PARAMETER_ENGINE_REVISION||d.job_id!==id||d.formal_backtest_ready!==false||jobId(p)!==id||JSON.stringify(d.args)!==JSON.stringify(workerArguments(p)))fail("QUEUE_INVALID_RECORD");
     return {...d,parameters:p} as RequestRecord;
   }catch(e){if(missing(e))return null;throw e;}
@@ -62,7 +63,7 @@ export async function submitJob(input:unknown){
   const guard=join(requests,".admission-lock");
   try{await mkdir(guard,{mode:0o700});}catch(e){if((e as NodeJS.ErrnoException).code==="EEXIST")fail("QUEUE_BUSY");throw e;}
   try{
-    if(await requestAt(requests,id))return {job_id:id,reused:true,...await statusAt(statuses,id)};
+    if(await requestAt(requests,id))return {...await statusAt(statuses,id),reused:true};
     const names=(await readdir(requests)).filter(n=>/^[a-f0-9]{64}\.json$/.test(n));
     if(names.length>=MAX_HISTORY)fail("QUEUE_HISTORY_FULL");
     let active=0;
