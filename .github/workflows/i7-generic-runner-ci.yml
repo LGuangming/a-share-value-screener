@@ -28,6 +28,7 @@ jobs:
           python -m py_compile ops/research/build-bt05-subcent-cash-overlay.py ops/research/audit-bt05-existing-2026-archives.py ops/research/run-bt05-random-rank-pilot.py
           python -m py_compile ops/research/audit-bt05-return-concentration.py
           python -m py_compile ops/research/audit-bt05-archive-discovery-failure.py ops/research/run-bt05-subcent-replay.py ops/research/audit-bt05-residual-actions.py
+          python -m py_compile ops/research/audit-bt05-known-2026-archives.py ops/research/audit-bt05-gap-windows.py ops/research/audit-bt05-residual-terms.py
           python -m compileall -q backend/value_screener
           PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_bt05_rights_stress.py
 
