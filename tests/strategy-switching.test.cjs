@@ -655,10 +655,14 @@ test("P1 queue is disabled by default, deduplicates requests and enforces pendin
     const a=await q.submitJob(p);assert.equal(a.state,"queued");assert.equal(a.reused,false);
     const b=await q.submitJob(p);assert.equal(b.job_id,a.job_id);assert.equal(b.reused,true);
     assert.equal((await q.getJob(a.job_id)).state,"queued");
+    assert.equal((await q.listJobs()).length,1);
     const c=await q.submitJob({...p,initial_cash:200000});assert.notEqual(c.job_id,a.job_id);
     await assert.rejects(q.submitJob({...p,initial_cash:300000}),/QUEUE_FULL/);
     fs.writeFileSync(path.join(root,"statuses",a.job_id+".json"),JSON.stringify({job_id:a.job_id,state:"completed",run_id:"a".repeat(64),formal_backtest_ready:false}));
     assert.equal((await q.getJob(a.job_id)).run_id,"a".repeat(64));
+    fs.mkdirSync(path.join(root,"results"));fs.writeFileSync(path.join(root,"results",a.job_id+".json"),JSON.stringify({schema:"ashare-backtest-job-result-v1",job_id:a.job_id,run_id:"a".repeat(64),formal_backtest_ready:false,result:{}}));
+    assert.equal((await q.readJobProjection(a.job_id)).job.run_id,"a".repeat(64));
+    assert.equal(await q.readJobProjection(c.job_id),null);
     assert.equal((await q.submitJob({...p,initial_cash:300000})).state,"queued");
     await assert.rejects(q.getJob("../bad"),/INVALID_JOB_ID/);
   }finally{

@@ -11,7 +11,7 @@ m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 class ConsumerTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name).resolve()
-        for name in ("requests","statuses","work"): (self.root/name).mkdir()
+        for name in ("requests","statuses","work","results"): (self.root/name).mkdir()
         self.p=dict(strategy_id=m.REVERSAL,initial_cash=100000,holding_sessions=10,max_positions=5,exposure_cap_percent=40,stop_loss_percent=None,min_reversal_signals=10)
         self.id=m.job_id(self.p)
         self.path=self.root/"requests"/(self.id+".json")
@@ -20,7 +20,7 @@ class ConsumerTests(unittest.TestCase):
         self.save()
     def tearDown(self):self.tmp.cleanup()
     def save(self):self.path.write_text(json.dumps(self.doc))
-    def run_job(self,runner):return m.consume(self.root,self.root,self.root,self.root,runner)
+    def run_job(self,runner):return m.consume(self.root,self.root,self.root,self.root,runner,lambda out,p,i,rid,target:target.write_text(json.dumps({"run_id":rid})))
     def fake(self,engine,python,research,out,p):
         self.assertEqual(p,self.p)
         self.assertEqual(json.loads(self.status.read_text())["state"],"running")
@@ -28,6 +28,7 @@ class ConsumerTests(unittest.TestCase):
     def test_complete_and_no_rerun(self):
         self.assertEqual(self.run_job(self.fake),"COMPLETED")
         self.assertEqual(json.loads(self.status.read_text())["state"],"completed")
+        self.assertTrue((self.root/"results"/(self.id+".json")).is_file())
         self.assertEqual(self.run_job(self.fake),"IDLE")
     def test_reject_tampering(self):
         self.doc["args"]=["run","evil"];self.save()

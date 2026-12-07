@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timezone
 import fcntl
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -123,8 +124,29 @@ def execute(engine,python,research,out,p):
                    cwd=out,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL,timeout=1800,check=True)
 
-def consume(root,engine,python,research,runner=execute):
-    requests,statuses,work=(safe_dir(root/k) for k in ("requests","statuses","work"))
+def project(out,p,i,rid,target):
+    # Same reviewed P0 normalizer, applied to one explicitly selected completed run.
+    spec=importlib.util.spec_from_file_location("publication",Path(__file__).with_name("export-backtest-research.py"))
+    mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+    r=mod.export_run(out/"portfolio")[p["strategy_id"]]
+    require(r["run_id"]==rid and r["sessions"]==1338,"PROJECTION_IDENTITY")
+    expected=expected_params(p)
+    require(r["initial_cash"]==expected["initial_cash"] and all(r["config"][k]==expected[k] for k in ("initial_cash","holding_sessions","max_positions","stop_loss_rate")),"PROJECTION_CONFIG")
+    require(r["policy"].get("exposure_cap",1)==expected["exposure_cap"] and r["policy"].get("min_reversal_signals")==expected["min_reversal_signals"],"PROJECTION_POLICY")
+    payload=json.dumps({"schema":"ashare-backtest-job-result-v1","job_id":i,"run_id":rid,"formal_backtest_ready":False,"result":r},ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
+    require(len(payload)<=8*1024*1024,"PROJECTION_SIZE")
+    fd,name=tempfile.mkstemp(prefix=".result-",dir=target.parent)
+    try:
+        with os.fdopen(fd,"wb") as f:
+            f.write(payload);f.flush();os.fchmod(f.fileno(),0o640);os.fsync(f.fileno())
+        os.replace(name,target)
+        d=os.open(target.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:os.fsync(d)
+        finally:os.close(d)
+    finally:Path(name).unlink(missing_ok=True)
+
+def consume(root,engine,python,research,runner=execute,projector=project):
+    requests,statuses,work,results=(safe_dir(root/k) for k in ("requests","statuses","work","results"))
     # The lock and outputs are worker-only; requests are untrusted.
     fd=os.open(work/".consumer.lock",os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
     with os.fdopen(fd,"r+") as lock:
@@ -153,6 +175,7 @@ def consume(root,engine,python,research,runner=execute):
         try:
             runner(engine,python,research,out,p)
             rid=verify_report(out,p)
+            projector(out,p,i,rid,results/path.name)
         except subprocess.TimeoutExpired:
             publish(s,i,"failed",error_code="TIMEOUT");return "FAILED"
         except subprocess.CalledProcessError:

@@ -1,6 +1,6 @@
 import {NextRequest,NextResponse} from "next/server";
 import {accessConfig,validSession,COOKIE_NAME,PRIVATE_HEADERS,sameOriginPost} from "@/lib/site-access";
-import {getJob,submitJob,queueEnabled,QueueError} from "@/lib/backtest-parameter-queue";
+import {getJob,listJobs,submitJob,queueEnabled,QueueError} from "@/lib/backtest-parameter-queue";
 import {validateParameterRequest} from "@/lib/backtest-parameter-contract";
 export const dynamic="force-dynamic";
 export const runtime="nodejs";
@@ -34,6 +34,6 @@ export async function GET(req:NextRequest){
   if(!authed(req))return reply({error:"UNAUTHORIZED"},401);
   if(!queueEnabled())return reply({error:"QUEUE_DISABLED"},503);
   const id=req.nextUrl.searchParams.get("job_id");
-  if(!id)return reply({error:"INVALID_JOB_ID"},400);
+  if(!id){try{return reply({jobs:await listJobs()});}catch(e){return queueFailure(e);}}
   try{const job=await getJob(id);return job?reply(job):reply({error:"NOT_FOUND"},404);}catch(e){return queueFailure(e);}
 }

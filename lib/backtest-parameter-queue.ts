@@ -20,15 +20,15 @@ async function dirs(){
   return {requests,statuses};
 }
 function jobId(p:ParameterRequest){return createHash("sha256").update(JSON.stringify([PARAMETER_SCHEMA,PARAMETER_PROFILE,PARAMETER_ENGINE_REVISION,p])).digest("hex");}
-async function readBounded(path:string){
+async function readBounded(path:string,max=MAX_REQUEST){
   if(await realpath(path)!==path)fail("QUEUE_INVALID_RECORD");
   const f=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{
     const stat=await f.stat();
-    if(!stat.isFile()||stat.size<1||stat.size>MAX_REQUEST)fail("QUEUE_INVALID_RECORD");
-    const b=Buffer.alloc(MAX_REQUEST+1);let offset=0;
+    if(!stat.isFile()||stat.size<1||stat.size>max)fail("QUEUE_INVALID_RECORD");
+    const b=Buffer.alloc(stat.size+1);let offset=0;
     while(offset<b.length){const {bytesRead}=await f.read(b,offset,b.length-offset,offset);if(!bytesRead)break;offset+=bytesRead;}
-    if(offset!==stat.size||offset>MAX_REQUEST)fail("QUEUE_INVALID_RECORD");
+    if(offset!==stat.size||offset>max)fail("QUEUE_INVALID_RECORD");
     return JSON.parse(b.subarray(0,offset).toString("utf8"));
   }finally{await f.close();}
 }
@@ -79,4 +79,26 @@ export async function submitJob(input:unknown){
     try{await link(temp,target);}finally{await unlink(temp);}
     return {job_id:id,state:"queued" as const,reused:false};
   }finally{await rmdir(guard);}
+}
+
+export async function listJobs(){
+  const {requests,statuses}=await dirs();
+  const names=(await readdir(requests)).filter(n=>/^[a-f0-9]{64}\.json$/.test(n));
+  if(names.length>MAX_HISTORY)fail("QUEUE_HISTORY_FULL");
+  const jobs=[];
+  for(const n of names){
+    const id=n.slice(0,-5),req=await requestAt(requests,id);
+    if(req)jobs.push({...await statusAt(statuses,id),parameters:req.parameters,submitted_at:req.submitted_at,formal_backtest_ready:false});
+  }
+  return jobs.sort((a,b)=>b.submitted_at.localeCompare(a.submitted_at));
+}
+export async function readJobProjection(id:string){
+  if(!ID.test(id))fail("INVALID_JOB_ID");
+  const job=await getJob(id);
+  if(!job||job.state!=="completed")return null;
+  const root=process.env.BACKTEST_PARAMETER_QUEUE_ROOT!,results=join(root,"results");
+  if(await realpath(results)!==results)fail("QUEUE_UNAVAILABLE");
+  const doc=await readBounded(join(results,id+".json"),8*1024*1024);
+  if(doc.schema!=="ashare-backtest-job-result-v1"||doc.job_id!==id||doc.run_id!==job.run_id||doc.formal_backtest_ready!==false)fail("QUEUE_INVALID_RECORD");
+  return {job,result:doc.result};
 }
