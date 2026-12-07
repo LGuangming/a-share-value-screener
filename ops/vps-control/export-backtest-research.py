@@ -95,6 +95,8 @@ def export_run(root):
                 and close(metrics["max_drawdown"], worst), "Metrics do not reconcile")
         if previous > 0:
             require(close(metrics["annualized_return"], (previous / cash) ** (252 / sessions) - 1), "Annualization mismatch")
+        else:
+            require(metrics["annualized_return"] is None, "Undefined annualization must remain null")
         result["monthly"] = [{"month":month, "return":end/start-1 if start > 0 else None}
                              for month,(start,end) in monthly.items()]
         result["metrics"] = {key:metrics.get(key) for key in ("total_return","annualized_return","max_drawdown",

@@ -13,6 +13,24 @@ const finite=(v:unknown):v is number=>typeof v==="number"&&Number.isFinite(v);
 const day=(v:unknown):v is string=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v);
 const hash=(v:unknown)=>typeof v==="string"&&/^[0-9a-f]{64}$/.test(v);
 const code=(v:unknown)=>typeof v==="string"&&/^\d{6}\.(SH|SZ)$/.test(v);
+const close=(a:unknown,b:number)=>finite(a)&&Math.abs(a-b)<=1e-7*Math.max(1,Math.abs(a),Math.abs(b));
+function reconcile(x:ResearchResult):boolean{
+  let peak=x.initial_cash,worst=0,previous=x.initial_cash;
+  const months=new Map<string,{start:number;end:number}>();
+  for(const p of x.equity){
+    peak=Math.max(peak,p.equity);
+    const drawdown=p.equity/peak-1;
+    if(!close(p.drawdown,drawdown))return false;
+    worst=Math.min(worst,drawdown);
+    const month=p.day.slice(0,7),row=months.get(month);
+    if(row)row.end=p.equity;else months.set(month,{start:previous,end:p.equity});
+    previous=p.equity;
+  }
+  if(!close(x.metrics.total_return,previous/x.initial_cash-1)||!close(x.metrics.max_drawdown,worst))return false;
+  if(previous>0?!close(x.metrics.annualized_return,(previous/x.initial_cash)**(252/x.sessions)-1):x.metrics.annualized_return!==null)return false;
+  if(x.monthly.length!==months.size)return false;
+  return [...months.entries()].every(([month,row],i)=>x.monthly[i].month===month&&(row.start>0?close(x.monthly[i].return,row.end/row.start-1):x.monthly[i].return===null));
+}
 function valid(x:ResearchResult,id:string):boolean{
   return !!x&&x.strategy_id===id&&!!x.code_sha256&&Object.keys(x.code_sha256).length>0&&Object.values(x.code_sha256).every(hash)&&hash(x.run_id)&&hash(x.source_summary_sha256)
     &&day(x.start)&&day(x.end)&&day(x.actual_first_day)&&day(x.actual_last_day)&&x.start<=x.actual_first_day&&x.actual_last_day<=x.end
@@ -27,7 +45,7 @@ function valid(x:ResearchResult,id:string):boolean{
     &&Array.isArray(x.monthly)&&x.monthly.every((m,i)=>/^\d{4}-\d{2}$/.test(m.month)&&(!i||m.month>x.monthly[i-1].month)&&(m.return===null||finite(m.return)))
     &&Array.isArray(x.trades)&&x.trades.length===x.metrics.closed_trades&&x.trades.every(t=>code(t.ts_code)&&day(t.entry_day)&&day(t.exit_day)&&t.entry_day<=t.exit_day
       &&[t.shares,t.entry_price,t.exit_price,t.net_pnl,t.fees,t.held_sessions].every(finite))
-    &&Array.isArray(x.holdings)&&x.holdings.length===x.metrics.open_positions&&x.holdings.every(h=>code(h.ts_code)&&day(h.entry_day)&&finite(h.size)&&finite(h.entry_price));
+    &&Array.isArray(x.holdings)&&x.holdings.length===x.metrics.open_positions&&x.holdings.every(h=>code(h.ts_code)&&day(h.entry_day)&&finite(h.size)&&finite(h.entry_price))&&reconcile(x);
 }
 export async function readResearchResult(id:string):Promise<{result:ResearchResult|null;unavailable:boolean}>{
   if(!IDS.has(id))return {result:null,unavailable:false};
