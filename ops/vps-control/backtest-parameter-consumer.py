@@ -15,7 +15,7 @@ import tempfile
 
 SCHEMA="ashare-backtest-parameter-v1"
 PROFILE="bt05_fixed_evidence_2020_2025"
-REVISION="1ef512f0113f7e8e5cbbc72c0d2b077e819ea"
+REVISION="1ef512f0113f7e8e5cbbc72c0d2b077e827819ea"
 ENTRY="ops/research/run-backtest-parameter-v1.py"
 TREND="ma_trend_research_v0"
 REVERSAL="oversold_reversion_v0"
