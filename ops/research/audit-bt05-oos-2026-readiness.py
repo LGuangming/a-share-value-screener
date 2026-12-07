@@ -44,7 +44,7 @@ def main():
     # Only audit dates with actual manifests or a separately supplied calendar.
     # Raw capture completeness and BT03 coverage are different checks.
     raw_days=set()
-    for p in raw.glob("2026/*/day=*/manifest.json"):
+    for p in raw.glob("year=2026/month=*/day=*/manifest.json"):
         v=p.parent.name.removeprefix("day=")
         if re.fullmatch(r"2026\d{4}",v):
             raw_days.add(date(int(v[:4]),int(v[4:6]),int(v[6:])))
@@ -53,7 +53,7 @@ def main():
     for d in union:
         if d not in raw_days:continue
         try:
-            cap.receipt(raw,d);div_ok.append(d)
+            need(cap.receipt(raw,d) is not None,"missing raw dividend receipt");div_ok.append(d)
         except (ValueError,KeyError,TypeError,OSError):
             div_bad+=1
     covered=sorted(set(valid)&set(div_ok))
