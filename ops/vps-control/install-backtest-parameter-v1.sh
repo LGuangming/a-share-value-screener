@@ -52,8 +52,8 @@ for p in "$dest" "$queue" /etc/systemd/system/ashare-backtest-parameter.{service
     test ! -e "$p" && test ! -L "$p"
 done
 runuser -u ashare-research -- "$runtime" -I -B -c 'import duckdb; print("Research runtime PASS",duckdb.__version__)'
-systemd-analyze verify "$src/ashare-backtest-parameter.service" "$src/ashare-backtest-parameter.timer" 2>/dev/null || true
-# The installed unit is verified again with all ExecStart paths present.
+/usr/bin/python3 -I -B "$src/test_backtest_parameter_activation.py"
+# The installed unit is verified with all ExecStart paths present.
 if [[ "$mode" == --check ]]; then echo "P1 PREPARE PREFLIGHT PASS (no changes)"; exit 0; fi
 
 changed=0
@@ -77,7 +77,7 @@ chmod -R go-w "$dest/engine"
 if find "$dest/engine" -type l -print -quit | grep -q .; then echo "BLOCK: engine symlink"; exit 1; fi
 chmod -R a+rX "$dest/engine"
 install -o root -g root -m 0644 "$src/backtest-parameter-consumer.py" "$src/export-backtest-research.py" "$dest/consumer/"
-install -o root -g root -m 0644 "$src/backtest-parameter-compose.fragment.yaml" "$dest/"
+install -o root -g root -m 0644 "$src/backtest-parameter-compose.fragment.yaml" "$src/activate-backtest-parameter-v1.py" "$dest/"
 printf '%s\n%s\n' "$rev" "$engine_rev" > "$dest/revisions"
 chmod 0644 "$dest/revisions"
 # Web UID owns request directory; setgid makes request files group-readable
