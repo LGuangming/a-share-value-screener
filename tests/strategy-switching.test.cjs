@@ -323,9 +323,16 @@ test("review labels retain actual severity and compact typography",()=>{
   assert.match(css,/\.review-table th:nth-child\(1\)\{width:112px;\}/);
   assert.match(css,/\.review-table \.signal-reason-card>strong \{[^}]*font-size:12px/);
 });
-test("backtest strategy switches locally and uses strategy-specific draft fields",()=>{
+test("backtest strategy navigation loads matching server results and retains strategy-specific draft fields",()=>{
   const panel=read("components/backtest-strategy-panel.tsx"),config=read("components/backtest-config.tsx");
-  assert.match(panel,/value=\{active.id\} onChange=\{e=>choose\(e.target.value\)\}/);
+  assert.match(panel,/value=\{active.id\} disabled=\{pending\} onChange=\{e=>choose\(e.target.value\)\}/);
+  assert.match(panel,/router\.replace\("\/backtest\?strategy="\+encodeURIComponent\(next\),\{scroll:false\}\)/);
+  assert.match(panel,/findStrategy\(initialId\)/);
+  const page=read("app/backtest/page.tsx");
+  assert.match(page,/readResearchResult\(active.id\)/);
+  assert.match(page,/researchAvailable=\{!!result\}/);
+  assert.match(page,/key=\{active.id\}/);
+  assert.match(page,/<BacktestResearchResults result=\{result\}/);
   assert.match(panel,/active\.requirements\.map/);
   assert.match(config,/byStrategy\[strategy.id\]/);
   assert.match(config,/strategy\.parameters\.map/);
@@ -577,4 +584,48 @@ test("floating menus dismiss outside without treating their portal as outside",(
   }
   assert.match(read("components/filter-presets.tsx"),/anchor=\{anchor\} onDismiss=/);
   assert.match(read("components/stock-comparison.tsx"),/useDismissOnOutside\(industryMenu/);
+});
+
+test("research result reader isolates strategies, preserves negative returns and rejects invalid publications",async()=>{
+  const ts=require("typescript"),m={exports:{}};
+  const os=require("node:os");
+  new Function("module","exports","require",ts.transpileModule(read("lib/backtest-publication.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(m,m.exports,(id)=>id==="server-only"?{}:require(id));
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"ashare-research-fixture-"));
+  const dir=path.join(root,"backtest-publication","v1");
+  const filename=path.join(dir,"results.json");
+  fs.mkdirSync(dir,{recursive:true});
+  const oldRoot=process.env.ARCHIVE_LOCAL_ROOT,oldDriver=process.env.ARCHIVE_STORAGE_DRIVER;
+  process.env.ARCHIVE_LOCAL_ROOT=root;process.env.ARCHIVE_STORAGE_DRIVER="local";
+  const ids=["ma_trend_research_v0","oversold_reversion_v0"];
+  const result=(id,end)=>({strategy_id:id,code_sha256:{"engine.py":"a".repeat(64)},run_id:"b".repeat(64),source_summary_sha256:"c".repeat(64),
+    start:"2025-01-02",end:"2025-01-03",actual_first_day:"2025-01-02",actual_last_day:"2025-01-03",sessions:2,initial_cash:100,config:{initial_cash:100},
+    fee_periods:[],limitations:["research_only"],metrics:{total_return:end/100-1,annualized_return:(end/100)**126-1,max_drawdown:Math.min(0,end/100-1),economic_profit_factor:null,closed_trades:0,open_positions:0},
+    equity:[{day:"2025-01-02",equity:100,cash:100,positions:0,drawdown:0},{day:"2025-01-03",equity:end,cash:end,positions:0,drawdown:Math.min(0,end/100-1)}],
+    monthly:[{month:"2025-01",return:end/100-1}],trades:[],holdings:[]});
+  const doc={schema:"ashare-backtest-research-v1",formal_backtest_ready:false,results:{[ids[0]]:result(ids[0],90),[ids[1]]:result(ids[1],110)}};
+  const save=()=>fs.writeFileSync(filename,JSON.stringify(doc));
+  try{
+    assert.deepEqual(await m.exports.readResearchResult(ids[0]),{result:null,unavailable:false});
+    save();
+    assert.ok((await m.exports.readResearchResult(ids[0])).result.metrics.total_return<0);
+    assert.ok((await m.exports.readResearchResult(ids[1])).result.metrics.total_return>0);
+    assert.deepEqual(await m.exports.readResearchResult("netnet_v1"),{result:null,unavailable:false});
+    const prior=doc.results[ids[0]].metrics.total_return;
+    doc.results[ids[0]].metrics.total_return=.9;save();
+    assert.deepEqual(await m.exports.readResearchResult(ids[0]),{result:null,unavailable:true});
+    doc.results[ids[0]].metrics.total_return=prior;
+    doc.results[ids[1]].strategy_id=ids[0];save();
+    assert.deepEqual(await m.exports.readResearchResult(ids[1]),{result:null,unavailable:true});
+    doc.results[ids[1]].strategy_id=ids[1];
+    doc.formal_backtest_ready=true;save();
+    assert.deepEqual(await m.exports.readResearchResult(ids[0]),{result:null,unavailable:true});
+    doc.formal_backtest_ready=false;save();
+    fs.unlinkSync(filename);
+    fs.symlinkSync(path.join(root,"not-a-publication"),filename);
+    assert.equal((await m.exports.readResearchResult(ids[0])).result,null);
+  }finally{
+    if(oldRoot===undefined)delete process.env.ARCHIVE_LOCAL_ROOT;else process.env.ARCHIVE_LOCAL_ROOT=oldRoot;
+    if(oldDriver===undefined)delete process.env.ARCHIVE_STORAGE_DRIVER;else process.env.ARCHIVE_STORAGE_DRIVER=oldDriver;
+    fs.rmSync(root,{recursive:true,force:true});
+  }
 });
