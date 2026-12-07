@@ -35,6 +35,7 @@ jobs:
           python -m json.tool backend/tests/fixtures/bt05-2026-sse-scheduled-calendar.json > /dev/null
           python -m py_compile ops/research/build-bt03-oos-snapshot-market.py ops/research/audit-bt05-oos-security-dividend-inputs.py
           python -m py_compile ops/research/audit-bt05-oos-listing-factor-transitions.py
+          python -m py_compile ops/research/audit-bt05-oos-namechange-intervals.py
           python -m compileall -q backend/value_screener
           PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_bt05_rights_stress.py
 
