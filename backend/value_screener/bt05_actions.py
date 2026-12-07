@@ -74,6 +74,20 @@ def provider_document(path,expected_hash):
             multiplier=row["share_multiplier"]
             expected=row["factor_ratio_expected"]
             observed=row["factor_ratio_observed"]
+            zero_policy=row.get("repair_policy")=="explicit_subcent_cash_unchanged_factor_not_certified"
+            if zero_policy:
+                from decimal import Decimal,ROUND_HALF_UP
+                import re
+                prior=row.get("prior_close")
+                if (row["kind"]!="cash_only" or multiplier!=1 or not 0<gross<.005
+                        or type(prior) not in (int,float) or not isfinite(prior) or prior<=gross
+                        or row["factor_before"]!=row["factor_after"]
+                        or not isclose(observed,1.,rel_tol=0,abs_tol=1e-12)
+                        or not isclose(expected,prior/(prior-gross),rel_tol=1e-12,abs_tol=0.)
+                        or (Decimal(str(prior))-Decimal(str(gross))).quantize(Decimal(".01"),rounding=ROUND_HALF_UP)!=Decimal(str(prior))
+                        or any(not isinstance(row.get(k),str) or not re.fullmatch(r"[0-9a-f]{64}",row[k])
+                               for k in ("original_blocked_id","raw_row_sha256","zero_factor_evidence_sha256"))):
+                    raise ValueError("Invalid explicit subcent cash evidence")
             if (any(type(x) not in (int,float) or not isfinite(x) or x<=0
                     for x in (expected,observed,row["factor_before"],row["factor_after"]))
                     or any(type(x) not in (int,float) or not isfinite(x) or x<0
@@ -81,7 +95,7 @@ def provider_document(path,expected_hash):
                     or type(multiplier) not in (int,float) or not isfinite(multiplier)
                     or not isclose(net,gross*(1-tax),abs_tol=1e-12)
                     or not isclose(observed,row["factor_after"]/row["factor_before"],rel_tol=1e-12)
-                    or isclose(observed,1.,rel_tol=1e-9)
+                    or (isclose(observed,1.,rel_tol=1e-9) and not zero_policy)
                     or not isclose(observed,expected,rel_tol=.005,abs_tol=1e-6)):
                 raise ValueError("Invalid provider cash/share candidate")
             if row["kind"]=="cash_only":
