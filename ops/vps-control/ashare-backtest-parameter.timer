@@ -1,0 +1,9 @@
+[Unit]
+Description=Poll A-Share local portfolio parameter queue
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=60s
+AccuracySec=10s
+Unit=ashare-backtest-parameter.service
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,27 @@
+# Reviewed local fragment, not used by the current automatic updater directly.
+# Merge these web-only settings into the existing compose.loopback.yaml
+# only after local approval and an independently verified production image.
+services:
+  web:
+    environment:
+      BACKTEST_PARAMETER_QUEUE_ENABLED: "1"
+      BACKTEST_PARAMETER_QUEUE_ROOT: /data/backtest-queue
+    volumes:
+      - type: bind
+        source: /var/lib/ashare-backtest-parameter-v1/requests
+        target: /data/backtest-queue/requests
+        read_only: false
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/ashare-backtest-parameter-v1/statuses
+        target: /data/backtest-queue/statuses
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/ashare-backtest-parameter-v1/results
+        target: /data/backtest-queue/results
+        read_only: true
+        bind:
+          create_host_path: false

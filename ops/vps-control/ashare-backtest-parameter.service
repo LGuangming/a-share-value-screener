@@ -1,0 +1,36 @@
+[Unit]
+Description=A-Share bounded local portfolio parameter consumer
+ConditionPathIsDirectory=/var/lib/ashare-backtest-parameter-v1/requests
+
+[Service]
+Type=oneshot
+User=ashare-research
+Group=ashare-control-research
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /opt/ashare-backtest-parameter-v1/consumer/backtest-parameter-consumer.py --root /var/lib/ashare-backtest-parameter-v1 --engine /opt/ashare-backtest-parameter-v1/engine --python /opt/ashare-research-runtime/bin/python --research /var/lib/ashare-research-work
+ReadWritePaths=/var/lib/ashare-backtest-parameter-v1/statuses /var/lib/ashare-backtest-parameter-v1/results /var/lib/ashare-backtest-parameter-v1/work
+ReadOnlyPaths=/var/lib/ashare-backtest-parameter-v1/requests /var/lib/ashare-research-work /var/lib/ashare-generic-research-work /opt/ashare-backtest-parameter-v1
+InaccessiblePaths=-/var/lib/ashare-control -/var/lib/ashare-control-work -/var/lib/ashare-control-spool -/var/lib/ashare-control-snapshots -/etc/ashare-control/github-token -/etc/ashare-control/tushare-token -/opt/ashare/config -/run
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+KillMode=control-group
+TimeoutStartSec=1900
+MemoryMax=1G
+CPUQuota=100%
+TasksMax=64
+LimitFSIZE=1G
+Nice=10
+IOSchedulingClass=idle

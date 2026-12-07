@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -145,7 +146,7 @@ def project(out,p,i,rid,target):
         finally:os.close(d)
     finally:Path(name).unlink(missing_ok=True)
 
-def consume(root,engine,python,research,runner=execute,projector=project):
+def consume(root,engine,python,research,runner=execute,projector=project,storage_guard=False):
     requests,statuses,work,results=(safe_dir(root/k) for k in ("requests","statuses","work","results"))
     # The lock and outputs are worker-only; requests are untrusted.
     fd=os.open(work/".consumer.lock",os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
@@ -163,6 +164,10 @@ def consume(root,engine,python,research,runner=execute,projector=project):
             elif state is None:pending.append(path)
         require(len(pending)<=2,"PENDING_LIMIT")
         if not pending:return "IDLE"
+        if storage_guard:
+            if shutil.disk_usage(work).free<4*1024**3:return "DISK_HEADROOM_LOW"
+            used=sum(s.stat().st_size for s in work.rglob("*") if s.is_file() and not s.is_symlink())
+            if used>=2*1024**3:return "RETAINED_WORK_LIMIT"
         path=pending[0];i=path.stem;s=statuses/path.name
         try:p=request(path)
         except (ValueError,OSError,KeyError,TypeError):
@@ -193,6 +198,6 @@ def main():
     require(os.geteuid()!=0,"RUN_AS_UNPRIVILEGED_USER")
     root=safe_dir(a.root);engine=safe_dir(a.engine);research=safe_dir(a.research)
     require(a.python.is_absolute() and a.python.is_file() and (engine/ENTRY).is_file(),"RUNTIME")
-    print(consume(root,engine,a.python,research))
+    print(consume(root,engine,a.python,research,storage_guard=True))
 
 if __name__=="__main__":main()
