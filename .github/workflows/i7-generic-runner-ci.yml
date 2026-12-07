@@ -25,6 +25,7 @@ jobs:
           python -m py_compile ops/research/run-bt05-risk-sweep.py ops/research/audit-bt05-rounding-rejections.py
           python -m py_compile ops/research/run-bt05-robustness-stress.py ops/research/audit-bt05-oos-2026-readiness.py ops/research/audit-bt05-zero-factor-evidence.py
           python -m json.tool backend/tests/fixtures/bt05-oos-2026-frozen-protocol.json > /dev/null
+          python -m py_compile ops/research/build-bt05-subcent-cash-overlay.py ops/research/audit-bt05-existing-2026-archives.py ops/research/run-bt05-random-rank-pilot.py
           python -m compileall -q backend/value_screener
           PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_bt05_rights_stress.py
 
