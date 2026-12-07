@@ -104,7 +104,7 @@ def export_run(root):
         result["holdings"] = [{key:position[key] for key in ("ts_code","size","entry_day","entry_price")}
                              for position in source["final_positions"].values()]
         require(len(result["holdings"]) == metrics["open_positions"], "Holdings count mismatch")
-        result.update(strategy_id=k, strategy_version="0.1.1", run_id=rid, start=run["start"], end=run["end"],
+        result.update(strategy_id=k, run_id=rid, code_sha256=run["code_sha256"], start=run["start"], end=run["end"],
                       sessions=sessions, initial_cash=cash, config=run["config"], fee_periods=run["fee_periods"],
                       limitations=run["limitations"], source_summary_sha256=hashlib.sha256((root/"summary.json").read_bytes()).hexdigest(),
                       actual_first_day=points[0]["day"],actual_last_day=points[-1]["day"])

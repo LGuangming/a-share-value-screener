@@ -17,3 +17,5 @@
 - 不支持参数运行、不使用当前策略默认参数冒充实际运行参数。左侧仍可导出独立配置草稿。
 - 正式认证保持 false；历史证券资格、公司行为及成本、数据质量和样本外验证仍需独立验收。
 - JSON publication is intentionally local to the existing archive mount. No raw market data or engine checkpoint is served.
+
+- 不用当前策略注册表版本冒充历史版本：运行 ID 与实际代码文件 SHA-256 作为追溯标识。

@@ -22,7 +22,7 @@ export default function BacktestResearchResults({result:r}:{result:ResearchResul
   const trades=r.trades.slice(-200).reverse();
   return <>
     <h2>回测绩效 · 研究版</h2>
-    <p>{r.actual_first_day} — {r.actual_last_day} · {r.sessions} 个交易日 · 策略 v{r.strategy_version}</p>
+    <p>{r.actual_first_day} — {r.actual_last_day} · {r.sessions} 个交易日</p>
     <p>实际历史回测，尚未完成正式认证。结果仅供策略研究，不构成投资建议；历史数据、费用及公司行为存在未认证限制。</p>
     <div className="backtest-metrics">
       {[["累计收益率",pct(m.total_return)],["年化收益率",pct(m.annualized_return)],["最大回撤",pct(m.max_drawdown)],["经济盈亏因子",num(m.economic_profit_factor)]].map(([label,value])=><div key={label}><span>{label}</span><strong>{value}</strong></div>)}
@@ -31,7 +31,7 @@ export default function BacktestResearchResults({result:r}:{result:ResearchResul
     <details><summary>实际运行参数、来源及限制</summary>
       <p>初始资金：{num(r.initial_cash)} 元；请求区间：{r.start} — {r.end}</p>
       <p style={{overflowWrap:"anywhere"}}>运行 ID：{r.run_id}<br/>源摘要 SHA-256：{r.source_summary_sha256}</p>
-      <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify({config:r.config,fee_periods:r.fee_periods},null,2)}</pre>
+      <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify({config:r.config,fee_periods:r.fee_periods,code_sha256:r.code_sha256},null,2)}</pre>
       <ul>{r.limitations.map((x,i)=><li key={i}>{x}</li>)}</ul>
       <p>过期估值记录：{num(m.stale_mark_count)}；阻断买入：{num(m.blocked_buys)}；阻断卖出尝试：{num(m.blocked_sell_attempts)}。</p>
     </details>

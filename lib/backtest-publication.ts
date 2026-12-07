@@ -6,7 +6,7 @@ import { join } from "node:path";
 type Point={day:string;equity:number;cash:number;positions:number;drawdown:number};
 type Trade={ts_code:string;entry_day:string;exit_day:string;shares:number;entry_price:number;exit_price:number;net_pnl:number;fees:number;held_sessions:number};
 type Holding={ts_code:string;size:number;entry_day:string;entry_price:number};
-export type ResearchResult={strategy_id:string;strategy_version:string;run_id:string;start:string;end:string;actual_first_day:string;actual_last_day:string;sessions:number;initial_cash:number;metrics:Record<string,number|null>;config:Record<string,unknown>;fee_periods:unknown;limitations:string[];source_summary_sha256:string;equity:Point[];monthly:{month:string;return:number|null}[];trades:Trade[];holdings:Holding[]};
+export type ResearchResult={strategy_id:string;code_sha256:Record<string,string>;run_id:string;start:string;end:string;actual_first_day:string;actual_last_day:string;sessions:number;initial_cash:number;metrics:Record<string,number|null>;config:Record<string,unknown>;fee_periods:unknown;limitations:string[];source_summary_sha256:string;equity:Point[];monthly:{month:string;return:number|null}[];trades:Trade[];holdings:Holding[]};
 const IDS=new Set(["ma_trend_research_v0","oversold_reversion_v0"]);
 const MAX=8*1024*1024;
 const finite=(v:unknown):v is number=>typeof v==="number"&&Number.isFinite(v);
@@ -14,7 +14,7 @@ const day=(v:unknown):v is string=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.te
 const hash=(v:unknown)=>typeof v==="string"&&/^[0-9a-f]{64}$/.test(v);
 const code=(v:unknown)=>typeof v==="string"&&/^\d{6}\.(SH|SZ)$/.test(v);
 function valid(x:ResearchResult,id:string):boolean{
-  return !!x&&x.strategy_id===id&&x.strategy_version==="0.1.1"&&hash(x.run_id)&&hash(x.source_summary_sha256)
+  return !!x&&x.strategy_id===id&&!!x.code_sha256&&Object.keys(x.code_sha256).length>0&&Object.values(x.code_sha256).every(hash)&&hash(x.run_id)&&hash(x.source_summary_sha256)
     &&day(x.start)&&day(x.end)&&day(x.actual_first_day)&&day(x.actual_last_day)&&x.start<=x.actual_first_day&&x.actual_last_day<=x.end
     &&Number.isInteger(x.sessions)&&x.sessions>=2&&x.sessions<=10000&&finite(x.initial_cash)&&x.initial_cash>0
     &&!!x.metrics&&["total_return","annualized_return","max_drawdown","economic_profit_factor","closed_trades","open_positions"].every(k=>Object.hasOwn(x.metrics,k))
