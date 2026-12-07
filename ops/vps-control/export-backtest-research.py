@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Publish only explicitly selected, complete BT05 research runs. No execution or DB writes."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import tempfile
+
+SCHEMA = "ashare-backtest-research-v1"
+STATUS = "BT05_ENGINEERING_ONLY_NOT_CERTIFIED"
+STRATEGIES = {"ma_trend_research_v0", "oversold_reversion_v0"}
+MAX_BYTES = 8 * 1024 * 1024
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+def read(path):
+    require(path.is_file() and not path.is_symlink(), f"Missing/unsafe file: {path.name}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+def identity(body):
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+def finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+def close(a, b):
+    return finite(a) and finite(b) and math.isclose(a, b, rel_tol=1e-7, abs_tol=1e-7)
+
+def export_run(root):
+    run, summary = read(root / "run.json"), read(root / "summary.json")
+    rid = run["run_id"]
+    require(identity({k:v for k,v in run.items() if k != "run_id"}) == rid, "Run identity mismatch")
+    require(summary["run_id"] == rid and summary["status"] == STATUS
+            and summary["formal_backtest_ready"] is False, "Unsupported or incomplete research run")
+    ids = set(summary["results"])
+    require(ids and ids <= STRATEGIES and ids == set(run["strategies"]), "Unsupported strategy set")
+    cash = run["config"]["initial_cash"]
+    require(finite(cash) and cash > 0, "Invalid starting cash")
+    results = {k: {"equity": [], "trades": []} for k in ids}
+    prior = None
+    last = ""
+    sessions = 0
+    for ref in summary["checkpoints"]:
+        name = ref["file"]
+        require(re.fullmatch(r"month-\d{4}-\d{2}\.json", name), "Invalid checkpoint path")
+        doc = read(root / name)
+        body = doc["body"]
+        h = identity(body)
+        require(h == doc["sha256"] == ref["sha256"] and body["run_id"] == rid
+                and body["previous_hash"] == prior and name == "month-" + body["month"] + ".json",
+                "Checkpoint identity/chain mismatch")
+        prior = h
+        dates = body["sessions"]
+        for day in dates:
+            require(re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) and day[:7] == body["month"]
+                    and run["start"] <= day <= run["end"] and day > last, "Invalid session ordering")
+            last = day
+        sessions += len(dates)
+        for k, result in results.items():
+            records = body["records"][k]
+            require(len(records) == len(dates), "Missing daily records")
+            for day, record in zip(dates, records):
+                point = record["equity"]
+                require(point["day"] == day and finite(point["equity"]) and point["equity"] >= 0
+                        and finite(point["cash"]) and type(point["positions"]) is int, "Invalid equity record")
+                result["equity"].append({key: point[key] for key in ("day", "equity", "cash", "positions")})
+                for trade in record["trades"]:
+                    require(trade["exit_day"] == day and finite(trade["net_pnl"]), "Invalid trade")
+                    result["trades"].append({key:trade[key] for key in ("ts_code","entry_day","exit_day","shares","entry_price","exit_price","net_pnl","fees","held_sessions")})
+    require(sessions >= 2 and sessions == summary["sessions"], "Incomplete session coverage")
+    for k, result in results.items():
+        source = summary["results"][k]
+        metrics = source["metrics"]
+        points = result["equity"]
+        peak, worst, previous = cash, 0, cash
+        monthly = {}
+        for point in points:
+            value = point["equity"]
+            peak = max(peak, value)
+            point["drawdown"] = value / peak - 1
+            worst = min(worst, point["drawdown"])
+            month = point["day"][:7]
+            if month not in monthly:
+                monthly[month] = [previous, value]
+            else:
+                monthly[month][1] = value
+            previous = value
+        require(metrics["completed_sessions"] == sessions and metrics["closed_trades"] == len(result["trades"])
+                and close(metrics["total_return"], previous / cash - 1)
+                and close(metrics["max_drawdown"], worst), "Metrics do not reconcile")
+        if previous > 0:
+            require(close(metrics["annualized_return"], (previous / cash) ** (252 / sessions) - 1), "Annualization mismatch")
+        result["monthly"] = [{"month":month, "return":end/start-1 if start > 0 else None}
+                             for month,(start,end) in monthly.items()]
+        result["metrics"] = {key:metrics.get(key) for key in ("total_return","annualized_return","max_drawdown",
+            "economic_profit_factor","economic_win_rate","sharpe_zero_rf","closed_trades","economic_exits",
+            "delisting_settlements","fees_paid","open_positions","stale_mark_count","blocked_buys","blocked_sell_attempts")}
+        require(all(v is None or finite(v) for v in result["metrics"].values()), "Invalid metrics")
+        result["holdings"] = [{key:position[key] for key in ("ts_code","size","entry_day","entry_price")}
+                             for position in source["final_positions"].values()]
+        require(len(result["holdings"]) == metrics["open_positions"], "Holdings count mismatch")
+        result.update(strategy_id=k, strategy_version="0.1.1", run_id=rid, start=run["start"], end=run["end"],
+                      sessions=sessions, initial_cash=cash, config=run["config"], fee_periods=run["fee_periods"],
+                      limitations=run["limitations"], source_summary_sha256=hashlib.sha256((root/"summary.json").read_bytes()).hexdigest(),
+                      actual_first_day=points[0]["day"],actual_last_day=points[-1]["day"])
+    return results
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--run", type=Path, action="append", required=True, help="Explicit BT05 run directory; no discovery")
+    p.add_argument("--archive", type=Path, required=True, help="Existing production archive bind source")
+    p.add_argument("--publish", action="store_true", help="Without this flag validate only")
+    a = p.parse_args()
+    results = {}
+    for root in a.run:
+        for key, item in export_run(root).items():
+            require(key not in results, "Duplicate strategy; explicitly select one run per strategy")
+            results[key] = item
+    require(set(results) == STRATEGIES, "Initial release requires both technical strategies")
+    payload = json.dumps({"schema":SCHEMA,"formal_backtest_ready":False,"results":results},
+                         ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+    require(len(payload) <= MAX_BYTES, "Publication too large")
+    print(json.dumps({"status":"VALIDATED_RESEARCH_ONLY","sha256":hashlib.sha256(payload).hexdigest(),
+                      "strategies":{k:{"run_id":v["run_id"],"sessions":v["sessions"],"metrics":v["metrics"]} for k,v in results.items()}}))
+    if a.publish:
+        target = a.archive.resolve(strict=True) / "backtest-publication" / "v1"
+        require(not (target.parent.is_symlink() or target.is_symlink()), "Symlink publication directory")
+        target.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=target, delete=False) as f:
+            tmp = Path(f.name)
+            try:
+                f.write(payload); f.flush(); os.fsync(f.fileno())
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, target / "results.json")
+            finally:
+                tmp.unlink(missing_ok=True)
+        print("PUBLISHED_RESEARCH_ONLY", target / "results.json")
+
+if __name__ == "__main__":
+    main()
