@@ -24,7 +24,13 @@ def main():
     need(sha256(cal)=="8cbe1b3f0fb2624d7ee202529f14806c5bff34761b0ff122461091d9b2786d7a","calendar identity")
     days=[date.fromisoformat(s) for s in read(cal)["sessions"]]
     need(len(days)==223 and set(idx)=={d.isoformat() for d in days},"calendar scope")
-    raw=Path("/var/lib/ashare-collection-work/dividend")
+    raw=Path(os.environ["ASHARE_RESEARCH_INPUT"])/"oos-2026-dividend-100-v1"
+    snap=read(raw/"snapshot-manifest.json")
+    need(snap["schema"]=="oos-dividend-research-snapshot-v1" and snap["sessions"]==100,"partial snapshot scope")
+    need(not os.access(raw,os.W_OK),"read-only dividend snapshot")
+    for e in snap["files"]:
+        p=raw/e["path"]
+        need(p.resolve()==p.absolute() and p.is_relative_to(raw) and not os.access(p,os.W_OK) and sha256(p)==e["sha256"],"snapshot file identity")
     raw_refs={};availability=Counter()
     for d in days:
         p=cap.folder(raw,d)/"manifest.json"
@@ -36,6 +42,7 @@ def main():
         doc,rows=got
         raw_refs[d]=(sha256(p),doc["sha256"],rows)
         availability["VALIDATED"]+=1
+    need(len(raw_refs)==100 and len(snap["files"])==200,"snapshot receipt coverage")
     cfg=read(Path("/etc/ashare-control/h1-v5.json"));oldroot=Path(cfg["market"])
     prior=read(Path(os.environ["ASHARE_RESEARCH_INPUT"])/"bt05-h1-v3/i4-v1-delisting-stress/run.json")
     need(prior["run_id"]=="d8af2c38be6ba48038cebcd816ba563afb286cc0780338c7f7a3a9bd3fb3d36d","historical identity")
