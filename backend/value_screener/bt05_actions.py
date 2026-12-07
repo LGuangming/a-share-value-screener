@@ -88,6 +88,24 @@ def provider_document(path,expected_hash):
                         or any(not isinstance(row.get(k),str) or not re.fullmatch(r"[0-9a-f]{64}",row[k])
                                for k in ("original_blocked_id","raw_row_sha256","zero_factor_evidence_sha256"))):
                     raise ValueError("Invalid explicit subcent cash evidence")
+            differential=row.get("repair_policy")=="documented_differential_share_distribution_not_certified"
+            if differential:
+                from decimal import Decimal,ROUND_HALF_UP
+                from .bt05_dividend_capture import identity
+                # Exact two independently documented cases; no general factor relaxation.
+                allowed={
+                    ("603990.SH","2022-06-30"):(165463488,163126188,"2022-051",24.86,1.8568,2.4054,"4880eacdce46a4fda8f3f354fb1327da9d211cfddcf51b2a596c6deccb1708fb"),
+                    ("603990.SH","2023-07-07"):(235841478,234804178,"2023-070",23.69,2.4054,3.1242,"025cedf56bc37231f067c79bc38b075246ae616c99400cf4e011d9c654402b4f"),
+                }
+                documented=allowed.get(key)
+                fields=(row.get("total_capital"),row.get("participating_capital"),row.get("announcement_no"),row.get("prior_close"),row["factor_before"],row["factor_after"],row.get("raw_row_sha256"))
+                if documented is None or fields!=documented or gross!=0 or net!=0 or multiplier!=1.3 or row["kind"] not in ("cash_bonus_same_day","cash_bonus_delayed"):
+                    raise ValueError("Unverified differential distribution")
+                total,participating,_,prior,before,after,_=documented
+                ratio=1+.3*participating/total
+                price=(Decimal(str(prior))/(1+Decimal(".3")*Decimal(participating)/Decimal(total))).quantize(Decimal(".01"),rounding=ROUND_HALF_UP)
+                if not isclose(expected,ratio,rel_tol=1e-12,abs_tol=0) or price<=0 or not (after-.00005)/(before+.00005)<=prior/float(price)<=(after+.00005)/(before-.00005):
+                    raise ValueError("Differential reference price mismatch")
             if (any(type(x) not in (int,float) or not isfinite(x) or x<=0
                     for x in (expected,observed,row["factor_before"],row["factor_after"]))
                     or any(type(x) not in (int,float) or not isfinite(x) or x<0
@@ -106,8 +124,8 @@ def provider_document(path,expected_hash):
                 ex=date.fromisoformat(row["ex"])
                 if (multiplier<=1 or listing is None or listing<ex
                         or (row["kind"]=="cash_bonus_same_day")!=(listing==ex)
-                        or (expected<multiplier and not isclose(expected,multiplier,rel_tol=1e-12,abs_tol=0.))
-                        or (gross==0 and not isclose(expected,multiplier,rel_tol=1e-9))):
+                        or (not differential and expected<multiplier and not isclose(expected,multiplier,rel_tol=1e-12,abs_tol=0.))
+                        or (not differential and gross==0 and not isclose(expected,multiplier,rel_tol=1e-9))):
                     raise ValueError("Invalid provider share availability or multiplier")
             # Reuse the portfolio action contract. Calendar adjacency is
             # independently checked by Actions.load. Fractional entitlements
