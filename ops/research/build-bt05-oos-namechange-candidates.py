@@ -5,7 +5,7 @@ No assumption that latest announcement equals the provider capture cutoff.
 from collections import Counter
 from datetime import date
 from pathlib import Path
-import csv,gzip,json,os,re,sys
+import gzip,json,os,re,sys
 SRC=Path(os.environ["ASHARE_SOURCE_ROOT"]);OUT=Path(os.environ["ASHARE_JOB_OUTPUT"])
 ROOT=Path(os.environ["ASHARE_RESEARCH_INPUT"])/"oos-2026-namechange-v1"
 MARKET=Path("/var/lib/ashare-generic-research-work/issue-6841906624/output")
@@ -98,18 +98,20 @@ def main():
             by_day[ds]=dict(counts)
             need(by_day[ds]==previous["by_day"][ds],"daily classification reconciliation")
             dest=evidence/f"year=2026/month={d.month:02d}/day={d:%Y%m%d}";dest.mkdir(parents=True)
-            tmp=dest/"input.csv"
-            with tmp.open("x",newline="",encoding="utf-8") as fp:
-                writer=csv.writer(fp);writer.writerow(("ts_code","trade_date","candidate_status","announcement_date","source_batch_sha256"));writer.writerows(daily_rows)
             out=dest/"namechange-evidence.parquet"
-            db.execute("""COPY (SELECT ts_code,trade_date,candidate_status,announcement_date,source_batch_sha256,
-                      FALSE AS capture_time_certified,FALSE AS st_certified,FALSE AS entry_eligible
-                FROM read_csv(?,header=true,columns={'ts_code':'VARCHAR','trade_date':'DATE','candidate_status':'VARCHAR','announcement_date':'DATE','source_batch_sha256':'VARCHAR'})
-                ORDER BY ts_code) TO ? (FORMAT PARQUET,COMPRESSION ZSTD)""",[str(tmp),str(out)])
+            cols=list(zip(*daily_rows))
+            db.execute("""CREATE OR REPLACE TEMP TABLE namechange_candidate_daily AS
+                SELECT unnest(?::VARCHAR[]) AS ts_code,
+                       unnest(?::VARCHAR[])::DATE AS trade_date,
+                       unnest(?::VARCHAR[]) AS candidate_status,
+                       nullif(unnest(?::VARCHAR[]),'')::DATE AS announcement_date,
+                       nullif(unnest(?::VARCHAR[]),'') AS source_batch_sha256,
+                       FALSE AS capture_time_certified,FALSE AS st_certified,FALSE AS entry_eligible""",
+                [list(c) for c in cols])
+            db.execute("COPY (SELECT * FROM namechange_candidate_daily ORDER BY ts_code) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",[str(out)])
             nrows,unique,wrong=db.execute("""SELECT count(*),count(DISTINCT ts_code),count(*) FILTER(WHERE trade_date IS DISTINCT FROM ? OR st_certified OR capture_time_certified OR entry_eligible)
                     FROM read_parquet(?,hive_partitioning=false)""",[d,str(out)]).fetchone()
             need(nrows==unique==sum(counts.values()) and wrong==0,"sidecar grain or certification")
-            tmp.unlink()
             receipt={"schema":"oos-namechange-candidate-evidence-v1","trade_date":ds,"rows":nrows,"sha256":sha256(out),"file":out.name,
                 "market_sha256":sha256(f),"market_receipt_sha256":h,"namechange_snapshot_sha256":mh,
                 "classification":dict(counts),"formal_backtest_ready":False,"capture_time_certified":False}
