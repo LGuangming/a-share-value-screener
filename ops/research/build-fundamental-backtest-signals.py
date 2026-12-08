@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Read-only actual historical signal build for Net-Net and quality momentum."""
+import json,os,sys
+from pathlib import Path
+src=Path(os.environ["ASHARE_SOURCE_ROOT"]);out=Path(os.environ["ASHARE_JOB_OUTPUT"])
+sys.path.insert(0,str(src/"backend"))
+from value_screener import bt04_research as bt04
+from value_screener import fundamental_backtest_signals as signals
+from value_screener.technical_research import write_new,sha256
+from value_screener.archive_paths import RAW_PREFIX
+work=Path(os.environ["ASHARE_RESEARCH_INPUT"])/"bt05-h1-v3"
+cfg=json.loads(Path("/etc/ashare-control/h1-v5.json").read_text())
+maintenance=json.loads(Path("/etc/ashare-control/maintenance.json").read_text())
+cal=Path("/etc/ashare-control/bt05-h1-reference/calendar.json")
+signals.require(sha256(cal)==cfg["calendar_sha256"],"calendar identity")
+contract=bt04.json_file(work/"settlement-v5/signals/run.json")
+signals.require(sha256(cal)==contract["calendar_sha256"],"signal calendar identity")
+db=bt04.connect(out)
+try:
+    report=signals.build(db,Path(maintenance["archive"])/RAW_PREFIX,Path(cfg["market"]),Path(cfg["security"]),cal,contract,out)
+    write_new(out/"report.json",report)
+finally:db.close()
