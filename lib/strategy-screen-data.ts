@@ -8,7 +8,7 @@ export type ScreenData={trade_date:string;coverage:{eligible:number;observed_tod
 export type ScreenResult={data:ScreenData;error:null}|{data:null;error:string};
 export type ScreenId=TechnicalId|"quality_momentum_v0";
 export type PreloadedResults=Record<ScreenId,ScreenResult>;
-export const unavailableResult:ScreenResult={data:null,error:"尚未取得当日有效筛选结果，请在结果发布后刷新。"};
+export const unavailableResult:ScreenResult={data:null,error:"当日筛选结果暂不可用，请稍后刷新。"};
 
 function unavailable(publication:TechnicalPublication|QualityPublication|null,day:string|null):ScreenResult{
   if(publication?.state==="stale")return {data:null,error:"筛选结果尚未更新至 "+publication.market_date+"（上次结果："+publication.available_date+"）"};

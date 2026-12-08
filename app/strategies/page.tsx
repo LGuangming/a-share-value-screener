@@ -22,15 +22,15 @@ export default async function StrategiesPage() {
   const planned = strategies.filter(x=>x.status==="planned").length;
   return <main className="page-container">
     <div className="page-top"><div>
-      <div className="eyebrow">STRATEGY WORKSPACE / REUSABLE CATALOG</div>
+      <div className="eyebrow">STRATEGY LIBRARY</div>
       <h1>策略中心</h1>
       <p className="page-lead">资产折价、技术趋势、超跌反转及质量动量策略。</p>
     </div><span className="date-tag"><Layers3 size={17}/> 已登记 {strategies.length} 套策略</span></div>
     <div className="stats-grid">
-      <div className="stat-card"><span>策略总数</span><strong>{strategies.length}</strong><small>按策略独立管理</small></div>
-      <div className="stat-card"><span>每日筛选运行中</span><strong className="stat-green">{enabled}</strong><small>含研究预筛，非盈利认证</small></div>
+      <div className="stat-card"><span>策略总数</span><strong>{strategies.length}</strong></div>
+      <div className="stat-card"><span>每日筛选运行中</span><strong className="stat-green">{enabled}</strong><small>含研究策略</small></div>
       <div className="stat-card"><span>每日筛选待更新</span><strong>{research}</strong><small>未取得当日结果</small></div>
-      <div className="stat-card"><span>等待开发</span><strong>{planned}</strong><small>待上线</small></div>
+      <div className="stat-card"><span>尚未开放</span><strong>{planned}</strong></div>
     </div>
     <section className="panel strategy-library">
       <div className="panel-heading"><div><div className="section-kicker">STRATEGY LIBRARY</div>
@@ -43,7 +43,7 @@ export default async function StrategiesPage() {
           <thead><tr><th>策略 / 版本</th><th>分类</th><th>策略规则</th><th>数据要求</th><th>运行状态</th><th>最新候选数</th><th>持仓周期</th><th>回测收益</th><th>最大回撤</th><th>回测</th><th>详情</th></tr></thead>
           <tbody>{strategies.map(s=><tr key={s.id}>
             <td><Link className="stock-name" href={`/strategies/${encodeURIComponent(s.id)}`}>{s.name}</Link>
-              <div className="stock-meta">v{s.version} · {s.id}</div></td>
+              <div className="stock-meta">v{s.version}</div></td>
             <td>{s.family}</td>
             <td className="strategy-description">{s.description}</td>
             <td className="strategy-description">{s.requirements.map(req=>requirementLabels[req] ?? req).join("、")}</td>

@@ -1,6 +1,6 @@
 import {fixed,moneyCny,pct} from "./format";
 import type {ShadowDetail,ShadowScreen} from "./fin24-shadow-types";
-export const shadowStateLabel={disabled:"",unavailable:"标准化数据暂不可用",not_covered:"标准化快照未覆盖",date_mismatch:"标准化行情日期与筛选日期不同"} as const;
+export const shadowStateLabel={disabled:"",unavailable:"标准化数据暂不可用",not_covered:"暂无该证券的标准化财务数据",date_mismatch:"标准化行情日期与筛选日期不同"} as const;
 export function compactPeriod(s:string|null){return s?s.slice(0,4)+"-"+s.slice(4,6)+"-"+s.slice(6):"—";}
 export function shadowFacts(d:ShadowDetail):[string,string][]{
   if(d.state!=="ready")return [];

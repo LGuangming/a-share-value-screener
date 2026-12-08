@@ -66,7 +66,7 @@ async function readArchiveOverview():Promise<ArchiveDataset[]>{
         }catch{return {state:"error" as const};}
       }));
       const years=checked.flatMap(c=>c.value?[c.value]:[]);
-      output.push({...spec,years,state:years.length===6?"ready":years.length?"partial":checked.some(c=>c.state==="error")?"error":"unpublished",detail:"已发布年度清单 "+years.length+"/6"});
+      output.push({...spec,years,state:years.length===6?"ready":years.length?"partial":checked.some(c=>c.state==="error")?"error":"unpublished",detail:"已覆盖年度 "+years.length+"/6"});
     }
 
     // Locate the frozen 2020–2025 ST namespace without guessing the universe hash.
@@ -75,12 +75,12 @@ async function readArchiveOverview():Promise<ArchiveDataset[]>{
       const list=await s.list(stPrefix,{delimiter:"/",maxKeys:100,timeout:8000});
       const namespaces=list.prefixes.filter(p=>p.startsWith(stPrefix)&&/^[a-f0-9]{64}\/$/.test(p.slice(stPrefix.length)));
       if(list.truncated||namespaces.length>1)throw Error("Ambiguous ST namespace");
-      if(!namespaces.length)output.push({id:"historical_st",name:"历史ST",years:[],state:"unpublished",detail:"暂无已发布清单"});
+      if(!namespaces.length)output.push({id:"historical_st",name:"历史ST",years:[],state:"unpublished",detail:"暂无历史数据"});
       else{
         const base=namespaces[0],hash=base.slice(stPrefix.length,-1);
         let source="merged",m=await json(s,base+source+"/manifest.json",1024*1024);
         if(!m){source="baostock";m=await json(s,base+source+"/manifest.json",1024*1024);}
-        if(!m)output.push({id:"historical_st",name:"历史ST",years:[],state:"unpublished",detail:"暂无已发布清单"});
+        if(!m)output.push({id:"historical_st",name:"历史ST",years:[],state:"unpublished",detail:"暂无历史数据"});
         else{
           if(m.source!==source||m.universe_sha256!==hash||!Array.isArray(m.year_manifests)||!int(m.rows)||m.rows<=0)throw Error("Invalid ST manifest");
           const years:{year:number;rows:number;sessions:null;unknown:number}[]=m.year_manifests.map((y:{year:number;rows:number;resolution_counts:Record<string,number>})=>{
@@ -93,15 +93,15 @@ async function readArchiveOverview():Promise<ArchiveDataset[]>{
           output.push({id:"historical_st",name:"历史ST",years,state:years.length===6&&unknown===0?"ready":"partial",detail:(source==="merged"?"合并源":"BaoStock")+" · 已知 "+((m.rows-unknown)/m.rows*100).toFixed(2)+"% · 未知 "+unknown.toLocaleString("zh-CN")+" 条"});
         }
       }
-    }catch{output.push({id:"historical_st",name:"历史ST",years:[],state:"error",detail:"历史ST清单暂不可读"});}
+    }catch{output.push({id:"historical_st",name:"历史ST",years:[],state:"error",detail:"历史ST数据暂不可用"});}
     // Listing counts are publication counts only; not effective security coverage.
     const financialOverview=await Promise.all(financialKinds.map(async(kind):Promise<ArchiveDataset>=>{
       try{
         const r=await s.list(fin+"/"+kind+"/",{maxKeys:1000,timeout:12000});
         if(r.truncated)throw Error("Incomplete manifest list");
         const manifests=r.keys.filter(x=>/\/start=\d{5}_count=050\.manifest\.json$/.test(x)).length;
-        return {id:kind,name:({balancesheet:"历史资产负债表",income:"历史利润表",cashflow:"历史现金流量表",fina_indicator:"历史财务指标"})[kind],years:[],state:manifests?"partial":"unpublished",detail:"已发布批次 "+manifests+"（每批最多50只）"};
-      }catch{return {id:kind,name:({balancesheet:"历史资产负债表",income:"历史利润表",cashflow:"历史现金流量表",fina_indicator:"历史财务指标"})[kind],years:[],state:"error",detail:"批次清单暂不可读"};}
+        return {id:kind,name:({balancesheet:"历史资产负债表",income:"历史利润表",cashflow:"历史现金流量表",fina_indicator:"历史财务指标"})[kind],years:[],state:manifests?"partial":"unpublished",detail:"已收录 "+manifests+" 批数据"};
+      }catch{return {id:kind,name:({balancesheet:"历史资产负债表",income:"历史利润表",cashflow:"历史现金流量表",fina_indicator:"历史财务指标"})[kind],years:[],state:"error",detail:"历史财务数据暂不可用"};}
     }));
     return [...output,...financialOverview];
   }finally{s.close();}
