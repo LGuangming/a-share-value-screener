@@ -670,3 +670,5 @@ test("P1 queue is disabled by default, deduplicates requests and enforces pendin
     fs.rmSync(root,{recursive:true,force:true});
   }
 });
+
+test("backtest dropdowns retain native keyboard controls and shared theme",()=>{const p=read("components/backtest-strategy-panel.tsx"),w=read("components/backtest-parameter-workspace.tsx"),c=read("app/theme-orange.css");assert.match(p,/backtest-select-shell backtest-strategy-select/);assert.match(p,/backtest-select-meta/);assert.match(p,/ChevronDown/);assert.match(w,/backtest-select-shell/);assert.match(c,/\.backtest-select-shell:focus-within/);assert.match(c,/appearance:none/);});
