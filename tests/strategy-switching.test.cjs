@@ -8,7 +8,7 @@ test("both screener and trading observation use a shared strategy switch",()=>{
   assert.match(read("app/page.tsx"),/<StrategySwitch mode="screen"/);
   assert.match(read("app/signals/page.tsx"),/<StrategySwitch mode="signals"/);
   const sw=read("components/strategy-switch.tsx");
-  assert.match(sw,/strategies\.map/);
+  assert.match(sw,/<StrategyPicker value=\{selectedId\} onChange=\{chooseStrategy\}/);
   assert.match(sw,/selected\.parameters\.map/);
   assert.match(sw,/selected\.requirements\.map/);
   assert.match(sw,/window\.history\.replaceState/);
@@ -152,14 +152,14 @@ test("Git pushes do not automatically deploy; manually select the release commit
   assert.equal(config.git.deploymentEnabled,false);
 });
 
-test("V2 strategy selector uses compact tabs with expandable strategy parameters",()=>{
+test("Strategy selector shares the searchable picker and expandable strategy parameters",()=>{
   const component=read("components/strategy-switch.tsx");
   const css=read("app/theme-orange.css");
   assert.match(component,/selected\.parameters\.map/);
   assert.match(component,/selected\.requirements\.map/);
   assert.match(component,/<details className="strategy-context"/);
   assert.match(component,/<summary>策略参数与数据条件<\/summary>/);
-  assert.match(css,/\.strategy-switch-options \{display:flex;flex-wrap:nowrap;overflow-x:auto/);
+  assert.match(css,/\.catalog-strategy-popover\{/);
   assert.match(css,/\.strategy-context\[open\]>\.strategy-context-body \{animation:/);
 });
 
@@ -248,7 +248,7 @@ test("strategy summary is a selectable union, not a new strategy or fabricated r
   const sw=read("components/strategy-switch.tsx");
   const page=read("app/page.tsx");
   const summary=read("components/strategy-summary.tsx");
-  assert.match(sw,/chooseStrategy\("summary"\)/);
+  assert.ok(sw.includes('id:"summary",name:"策略汇总"'));assert.ok(sw.includes('extraOptions={mode==="screen"?SUMMARY_OPTIONS:undefined}'));
   assert.match(sw,/showSummary \? /);
   assert.match(page,/strategy.status !== "live"/);
   assert.match(page,/screeningRowsStatus\(snapshot.trade_date,strategy.id\)/);
@@ -325,7 +325,7 @@ test("review labels retain actual severity and compact typography",()=>{
 });
 test("backtest strategy navigation loads matching server results and retains strategy-specific draft fields",()=>{
   const panel=read("components/backtest-strategy-panel.tsx"),config=read("components/backtest-config.tsx");
-  assert.match(panel,/value=\{active.id\} disabled=\{pending\} onChange=\{e=>choose\(e.target.value\)\}/);
+  assert.match(panel,/<StrategyPicker value=\{active.id\} disabled=\{pending\} onChange=\{choose\}/);
   assert.match(panel,/router\.replace\("\/backtest\?strategy="\+encodeURIComponent\(next\),\{scroll:false\}\)/);
   assert.match(panel,/findStrategy\(initialId\)/);
   const page=read("app/backtest/page.tsx");
@@ -681,4 +681,6 @@ test("P1 queue is disabled by default, deduplicates requests and enforces pendin
   }
 });
 
-test("backtest dropdowns retain native keyboard controls and shared theme",()=>{const p=read("components/backtest-strategy-panel.tsx"),w=read("components/backtest-parameter-workspace.tsx"),c=read("app/theme-orange.css");assert.match(p,/backtest-select-shell backtest-strategy-select/);assert.match(p,/backtest-select-meta/);assert.match(p,/ChevronDown/);assert.match(w,/backtest-select-shell/);assert.match(c,/\.backtest-select-shell:focus-within/);assert.match(c,/appearance:none/);});
+test("shared strategy picker preserves keyboard and parameter dropdown controls",()=>{const p=read("components/backtest-strategy-panel.tsx"),s=read("components/strategy-picker.tsx"),w=read("components/backtest-parameter-workspace.tsx"),c=read("app/theme-orange.css");assert.ok(p.includes("<StrategyPicker"));assert.ok(s.includes("options=strategies"));assert.ok(s.includes("groupStrategyOptions(all,query)"));assert.ok(s.includes('aria-pressed={option.id===value}'));assert.ok(s.includes('aria-expanded={open&&!disabled}'));assert.ok(s.includes('onKeyDown={navigate}'));assert.ok(s.includes('useDismissOnOutside'));assert.ok(s.includes('if(next!==value)onChange(next)'));assert.doesNotMatch(p,/<select/);assert.match(w,/backtest-select-shell/);assert.match(c,/\.backtest-select-shell:focus-within/);assert.match(c,/appearance:none/);});
+test("strategy picker automatically groups and searches new catalog entries without a fixed ID list",()=>{const ts=require("typescript"),m={exports:{}};new Function("module","exports",ts.transpileModule(read("lib/strategy-picker.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(m,m.exports);const group=m.exports.groupStrategyOptions;const items=[...JSON.parse(read("strategies/catalog.json")),...Array.from({length:50},(_,i)=>({id:"future_"+i,name:"新策略 "+i,family:"组合策略",description:"动态配置"})),{id:"unknown",name:"未分类策略",family:""}];assert.equal(group(items,"").flatMap(g=>g.options).length,items.length);assert.equal(group(items,"组合策略")[0].options.length,50);assert.equal(group(items,"FUTURE_49 动态")[0].options[0].id,"future_49");assert.equal(group(items,"其他策略")[0].options[0].id,"unknown");assert.equal(group(items,"not-found").length,0);assert.equal(group(items,"ma20/50")[0].options[0].id,"ma_trend_research_v0");});
+test("backtest dashboard uses published values and real dates without simulated benchmark",()=>{const p=read("components/backtest-research-results.tsx"),chart=read("components/backtest-series-chart.tsx");for(const key of ["total_return","annualized_return","max_drawdown","economic_profit_factor","economic_win_rate","sharpe_zero_rf","closed_trades","delisting_settlements","fees_paid"])assert.ok(p.includes("m."+key));assert.ok(p.includes('day:p.day,value:p.equity/r.initial_cash'));assert.ok(p.includes('day:p.day,value:p.drawdown'));assert.ok(p.includes('未提供独立基准序列'));assert.ok(p.includes('未认证'));assert.ok(p.includes('v==null?"bt-heat-missing"'));assert.ok(chart.includes('onKeyDown'));assert.ok(chart.includes('onPointerMove'));assert.ok(chart.includes('points[i].day'));});

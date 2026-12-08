@@ -7,6 +7,10 @@ import {unavailableResult,type PreloadedResults} from "@/lib/strategy-screen-dat
 import { ArrowUpRight, Database, SlidersHorizontal, RefreshCw } from "lucide-react";
 import { findStrategy, requirementLabels, strategies, strategyStatusLabel } from "@/lib/strategies";
 import StrategyMethodology from "@/components/strategy-methodology";
+import StrategyPicker from "@/components/strategy-picker";
+import type {StrategyPickerOption} from "@/lib/strategy-picker";
+
+const SUMMARY_OPTIONS:readonly StrategyPickerOption[]=[{id:"summary",name:"策略汇总",family:"综合视图",description:"已发布候选的组合汇总"}];
 import TechnicalScreen, {UnpublishedStrategyScreen} from "@/components/technical-screen";
 import {isTechnicalId} from "@/lib/technical-screen";
 
@@ -67,22 +71,7 @@ export default function StrategySwitch({
         {!showSummary && <span className={`strategy-state strategy-state-${(isTechnicalId(selected.id)&&technicalReady||selected.id==="quality_momentum_v0"&&qualityReady)?"live":selected.status}`}>{isTechnicalId(selected.id)&&!technicalReady?"每日筛选待更新":selected.id==="quality_momentum_v0"?(qualityReady?"每日筛选运行中":"每日筛选待更新"):strategyStatusLabel[selected.status]}</span>}
       </div>
       {mode!=="methodology"&&<div className="strategy-switch-footer"><span>策略结果已随页面加载，切换策略无需重新请求。</span><button type="button" className="tool-button" onClick={refreshResults} disabled={refreshing}><RefreshCw size={14}/>{refreshing?"更新中…":"刷新筛选结果"}</button></div>}
-      <div className="strategy-switch-options" role="tablist" aria-label="研究策略">
-        {mode==="screen" && <button type="button" role="tab" aria-selected={showSummary} className={`strategy-switch-option${showSummary?" is-selected":""}`} onClick={()=>chooseStrategy("summary")}><strong>策略汇总</strong></button>}
-        {strategies.map(strategy =>
-          <button
-            key={strategy.id}
-            type="button"
-            role="tab"
-            aria-selected={!showSummary && strategy.id === selected.id}
-            className={`strategy-switch-option${!showSummary && strategy.id === selected.id ? " is-selected" : ""}`}
-            onClick={() => chooseStrategy(strategy.id)}
-          >
-            <strong>{strategy.name}</strong>
-            <small>{strategy.family}</small>
-          </button>
-        )}
-      </div>
+      <div className="strategy-switch-picker"><StrategyPicker value={selectedId} onChange={chooseStrategy} label="选择研究策略" extraOptions={mode==="screen"?SUMMARY_OPTIONS:undefined}/></div>
       {!showSummary && <details className="strategy-context" key={selected.id}>
         <summary>策略参数与数据条件</summary>
         <div className="strategy-context-body">
