@@ -27,7 +27,7 @@ from value_screener.archive_paths import RAW_PREFIX
 from value_screener import fundamental_backtest_signals as fs
 NET,QUALITY=fs.NET,fs.QUALITY
 STRATEGIES=(NET,QUALITY)
-SIGNALS=Path("/var/lib/ashare-generic-research-work/issue-6861565067/output")
+SIGNALS=Path("/var/lib/ashare-generic-research-work/issue-6862391135/output")
 REFERENCE=Path("/var/lib/ashare-generic-research-work/issue-6812246758/output/density10_cap40/run.json")
 def need(ok,msg):
     if not ok:raise ValueError(msg)
@@ -74,6 +74,10 @@ def main():
     need(sha256(snapshot/"manifest.json")==receipt["snapshot_manifest_sha256"],"snapshot manifest identity")
     need(read(snapshot/"manifest.json")["files"]==m["financial_sources"],"snapshot source identity")
     need(source_identity(raw)==m["financial_sources"],"financial source drift")
+    industry=snapshot.parent/"fundamental-industry-v1/industry.json"
+    ih=sha256(industry)
+    need(ih==m["industry_snapshot_sha256"]==receipt["industry_snapshot_sha256"],"industry identity")
+    fs.load_industry(raw,industry)
     actionpath=work/"settlement-v5/dividend-candidates.json"
     delistingpath=src/"backend/tests/fixtures/bt05-i4-delisting-pilot.json"
     ah=accepted["action_input_sha256"];dh=accepted["delisting_input_sha256"]
@@ -89,7 +93,7 @@ def main():
     reports={};portfolios={};contracts={};refs={k:[] for k in STRATEGIES};prior={k:None for k in STRATEGIES}
     for k in STRATEGIES:
         path=out/k;path.mkdir()
-        contract={"version":1,"status":bt05.STATUS,"formal_backtest_ready":False,"strategies":[k],"start":start.isoformat(),"end":end.isoformat(),"config":asdict(config),"inputs":source["inputs"],"fee_periods":fees.record(),"fee_input_sha256":fee_hash,"action_input_sha256":action_hash,"action_policy":bt05_actions.PROVIDER_POLICY,"delisting_input_sha256":delisting_hash,"delisting_policy":accepted["delisting_policy"],"code_sha256":{**accepted["code_sha256"],"fundamental_backtest_signals.py":sha256(src/"backend/value_screener/fundamental_backtest_signals.py"),"run-fundamental-portfolios.py":sha256(Path(__file__))},"fundamental_signal_manifest_sha256":manifest_hash,"fundamental_signal_sha256":m["signals_sha256"],"rebalance_sessions":20,"limitations":[x for x in m["limitations"] if x!="no_execution_yet"]+accepted["limitations"]+["fixed_holding_20_sessions_not_forced_rebalance","fundamental_research_not_certified"]}
+        contract={"version":1,"status":bt05.STATUS,"formal_backtest_ready":False,"strategies":[k],"start":start.isoformat(),"end":end.isoformat(),"config":asdict(config),"inputs":source["inputs"],"fee_periods":fees.record(),"fee_input_sha256":fee_hash,"action_input_sha256":action_hash,"action_policy":bt05_actions.PROVIDER_POLICY,"delisting_input_sha256":delisting_hash,"delisting_policy":accepted["delisting_policy"],"code_sha256":{**accepted["code_sha256"],"fundamental_backtest_signals.py":sha256(src/"backend/value_screener/fundamental_backtest_signals.py"),"run-fundamental-portfolios.py":sha256(Path(__file__))},"fundamental_signal_manifest_sha256":manifest_hash,"fundamental_signal_sha256":m["signals_sha256"],"industry_snapshot_sha256":ih,"rebalance_sessions":20,"limitations":[x for x in m["limitations"] if x!="no_execution_yet"]+accepted["limitations"]+["fixed_holding_20_sessions_not_forced_rebalance","fundamental_research_not_certified"]}
         rid=bt05.identity(contract);record={"run_id":rid,**contract};contracts[k]=record
         write_new(path/"run.json",record);portfolios[k]=Portfolio(config,fees,actions,delistings)
     ages={};rows_seen=0
@@ -120,7 +124,7 @@ def main():
                     h=bt05.identity(body);write_new(out/k/name,{"body":body,"sha256":h})
                     prior[k]=h;refs[k].append({"file":name,"sha256":h})
             _,_,after=bt04.receipts(db,Path(cfg["market"]),Path(cfg["security"]),sessions)
-            need(after==inputs and source_identity(raw)==m["financial_sources"] and sha256(actionpath)==ah and sha256(delistingpath)==dh and sha256(cal)==source["calendar_sha256"] and sha256(SIGNALS/"fundamental-signals-manifest.json")==manifest_hash and sha256(SIGNALS/"fundamental-signals.jsonl")==m["signals_sha256"],"input drift")
+            need(after==inputs and sha256(industry)==ih and source_identity(raw)==m["financial_sources"] and sha256(actionpath)==ah and sha256(delistingpath)==dh and sha256(cal)==source["calendar_sha256"] and sha256(SIGNALS/"fundamental-signals-manifest.json")==manifest_hash and sha256(SIGNALS/"fundamental-signals.jsonl")==m["signals_sha256"],"input drift")
         finally:db.close()
     spec=importlib.util.spec_from_file_location("exporter",src/"ops/research/export-fundamental-research.py")
     exporter=importlib.util.module_from_spec(spec);spec.loader.exec_module(exporter)

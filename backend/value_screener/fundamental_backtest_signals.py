@@ -120,12 +120,27 @@ def month_rows(db,history,current_security,days):
       ASOF LEFT JOIN fund_cashflow f ON m.ts_code=f.ts_code AND m.trade_date>=f.available
       ORDER BY m.trade_date,m.ts_code""",[history,bt04.MAIN_SQL,current_security,days]).fetchall()
 
-def build(db,raw,market,security,calendar,contract,out):
+def load_industry(raw,path):
+    doc=bt04.json_file(path)
+    snapshot=raw/"stock_basic/stock_basic_snapshot.json"
+    require(doc["schema"]=="fundamental-industry-snapshot-v1" and doc["formal_backtest_ready"] is False and doc["source"]=="Tushare official stock_basic" and doc["universe_sha256"]==sha256(snapshot),"industry snapshot identity")
+    universe={r["ts_code"] for r in bt04.json_file(snapshot)["records"]}
+    records=doc["records"]
+    require(isinstance(records,dict) and set(records)<=universe,"industry universe mismatch")
+    require(all(isinstance(r,dict) and r.get("list_status") in ("L","D") and (r.get("industry") is None or isinstance(r["industry"],str) and bool(r["industry"].strip())) for r in records.values()),"invalid industry records")
+    return records
+
+def build(db,raw,market,security,calendar,contract,out,industry_path):
     start,end,warmup=(date.fromisoformat(contract[k]) for k in ("start","end","warmup"))
     sessions=bt04.read_calendar(calendar,warmup,end)
     mf,sf,identities=bt04.receipts(db,market,security,sessions)
     require(identities==contract["inputs"],"historical market/security changed from accepted research")
-    md,financial_identity=load_financial_events(db,raw);metadata=usable_metadata(md)
+    industry_hash=sha256(industry_path)
+    industry=load_industry(raw,industry_path)
+    require(usable_metadata(industry),"no usable industry metadata")
+    md,financial_identity=load_financial_events(db,raw)
+    for code,row in md.items():row["industry"]=industry.get(code,{}).get("industry")
+    metadata=usable_metadata(md)
     require(metadata,"no usable industry metadata")
     db.execute("CREATE TEMP TABLE calendar_index(trade_date DATE,idx INTEGER)")
     db.executemany("INSERT INTO calendar_index VALUES (?,?)",[(day,i) for i,day in enumerate(sessions)])
@@ -140,19 +155,20 @@ def build(db,raw,market,security,calendar,contract,out):
             for row in month_rows(db,mf[max(0,index-5):index+1],sf[index],days):rows[row[0]].append(row[1:])
             for day in days:
                 candidates,stats=signals_for_day(day,rows[day],metadata)
-                require(stats["eligible"]>0,"no eligible security observations on rebalance day")
+                if not stats["eligible"]:print("NO_ELIGIBLE_SIGNAL_DAY",day.isoformat(),flush=True)
                 counts[day.isoformat()]=stats
                 for s in candidates:f.write(json.dumps(s,separators=(",",":"),allow_nan=False)+"\n")
     require(len(counts)==len(rebalance),"rebalance day coverage")
+    require(sha256(industry_path)==industry_hash,"industry source changed")
     require(fd.source_identity(raw)==financial_identity,"financial source changed after signals")
     _,_,after=bt04.receipts(db,market,security,sessions);require(after==identities,"market/security changed after signals")
     totals={k:sum(s[k] for s in counts.values()) for k in ("eligible","net_ready","quality_ready","net_signals","quality_signals")}
     require(totals["net_signals"]>0 and totals["quality_signals"]>0,"no signals for a strategy")
     receipt={"schema":"fundamental-signals-v1","formal_backtest_ready":False,"status":"FUNDAMENTAL_SIGNALS_RESEARCH_ONLY",
              "start":start.isoformat(),"end":end.isoformat(),"sessions":len(run_days),"rebalance_sessions":20,"rebalance_days":len(counts),
-             "signals_sha256":sha256(output),"financial_sources":financial_identity,"market_security_inputs":identities,"coverage_by_day":counts,
-             "totals":totals,"limitations":["current_industry_proxy_not_historical","historical_report_revision_completeness_unknown","YTD_NOT_TTM","netnet_default_price_pb_coverage_rules_missing_pb_allowed","fixed_20_session_entry_schedule","no_execution_yet"]}
+             "signals_sha256":sha256(output),"industry_snapshot_sha256":industry_hash,"financial_sources":financial_identity,"market_security_inputs":identities,"coverage_by_day":counts,
+             "totals":totals,"limitations":["current_industry_proxy_not_historical_unknown_excluded","historical_report_revision_completeness_unknown","YTD_NOT_TTM","netnet_default_price_pb_coverage_rules_missing_pb_allowed","fixed_20_session_entry_schedule","no_execution_yet"]}
     write_new(out/"fundamental-signals-manifest.json",receipt)
     return {"status":"FUNDAMENTAL_SIGNALS_RESEARCH_ONLY","formal_backtest_ready":False,"sessions":len(run_days),"rebalance_days":len(counts),"totals":totals,
-            "metadata_codes":len(md),"usable_industry_codes":len(metadata),"empty_quality_dates":sum(s["quality_ready"]==0 for s in counts.values()),
+            "metadata_codes":len(md),"known_industry_codes":sum(bool(r.get("industry")) for r in md.values()),"usable_industry_codes":len(metadata),"empty_eligible_dates":sum(s["eligible"]==0 for s in counts.values()),"industry_snapshot_sha256":industry_hash,"empty_quality_dates":sum(s["quality_ready"]==0 for s in counts.values()),
             "empty_net_dates":sum(s["net_ready"]==0 for s in counts.values()),"signals_sha256":sha256(output),"manifest_sha256":sha256(out/"fundamental-signals-manifest.json")}
