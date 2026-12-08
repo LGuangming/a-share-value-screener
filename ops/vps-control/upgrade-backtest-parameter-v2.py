@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Root-local P2 activation. Preserve P1 engine, queue, sandbox and history."""
-import argparse,copy,fcntl,importlib.util,json,os,re,shutil,subprocess
+import argparse,copy,fcntl,importlib.util,json,os,re,shutil,subprocess,sys
+sys.dont_write_bytecode=True
 from pathlib import Path
 spec=importlib.util.spec_from_file_location("p1",Path(__file__).with_name("activate-backtest-parameter-v1.py"))
 p1=importlib.util.module_from_spec(spec);spec.loader.exec_module(p1)
@@ -50,7 +51,8 @@ def stage(repo,engine,rev):
     need(not DEST.exists() and not DEST.is_symlink(),"P2 stage already exists; inspect before retry")
     need(not DROP.exists() and not DROP.is_symlink(),"P2 drop-in already exists")
     DEST.mkdir(mode=0o755);DEST.chmod(0o755)
-    (DEST/"engine").mkdir(mode=0o755);(DEST/"consumer").mkdir(mode=0o755)\n    (DEST/"engine").chmod(0o755);(DEST/"consumer").chmod(0o755)
+    (DEST/"engine").mkdir(mode=0o755);(DEST/"consumer").mkdir(mode=0o755)
+    (DEST/"engine").chmod(0o755);(DEST/"consumer").chmod(0o755)
     archive=git(engine,"archive","--format=tar",FUND)
     subprocess.run(["/usr/bin/tar","-xf","-","-C",str(DEST/"engine"),"--no-same-owner"],input=archive,check=True,env=p1.ENV)
     for x in (DEST/"engine").rglob("*"):
@@ -60,6 +62,7 @@ def stage(repo,engine,rev):
         p1.atomic(DEST/"consumer"/name,(repo/"ops/vps-control"/name).read_text())
     p1.atomic(DEST/"revisions",rev+"\n"+FUND+"\n")
     p1.run(["/usr/bin/python3","-I","-B","-m","unittest","discover","-s",str(repo/"backend/tests"),"-p","test_backtest_parameter_consumer.py"],True)
+    p1.run(["/usr/bin/python3","-I","-B",str(repo/"ops/vps-control/test_backtest_parameter_v2_upgrade.py")],True)
     need((DEST/"engine/ops/research/run-backtest-parameter-v2.py").is_file(),"missing P2 entry")
     p1.run(["/usr/sbin/runuser","-u","ashare-research","--","/usr/bin/test","-r",str(DEST/"engine/ops/research/run-backtest-parameter-v2.py")])
     p1.run(["/usr/sbin/runuser","-u","ashare-research","--","/usr/bin/test","-r","/var/lib/ashare-generic-research-work/issue-6862391135/output/fundamental-signals.jsonl"])

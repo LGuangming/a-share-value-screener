@@ -1,0 +1,23 @@
+name: Backtest P2 upgrade safety
+on:
+  push:
+    branches: [feature/fundamental-parameter-queue-v2, main]
+  pull_request:
+    paths:
+      - 'ops/vps-control/**'
+      - 'backend/tests/test_backtest_parameter_consumer.py'
+      - '.github/workflows/backtest-parameter-v2-ci.yml'
+permissions:
+  contents: read
+jobs:
+  upgrade-safety:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -B -m py_compile ops/vps-control/upgrade-backtest-parameter-v2.py ops/vps-control/backtest-parameter-consumer.py
+          python -I -B ops/vps-control/test_backtest_parameter_v2_upgrade.py
+          python -I -B -m unittest discover -s backend/tests -p test_backtest_parameter_consumer.py
