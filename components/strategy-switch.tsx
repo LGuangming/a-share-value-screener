@@ -16,7 +16,7 @@ import {isTechnicalId} from "@/lib/technical-screen";
 
 /** Changing strategy only switches the local research view: no database query or route wait. */
 export default function StrategySwitch({
-  mode, requestedId, children, summary, technicalReady=false, qualityReady=false, preloaded,
+  mode, requestedId, children, summary, technicalReady=false, qualityReady=false, preloaded, screenHeader, screenActions,
 }: {
   mode: "screen" | "signals" | "methodology";
   requestedId?: string;
@@ -25,6 +25,8 @@ export default function StrategySwitch({
   technicalReady?: boolean;
   qualityReady?: boolean;
   preloaded?: PreloadedResults;
+  screenHeader?: ReactNode;
+  screenActions?: ReactNode;
 }) {
   const router=useRouter();
   const [refreshing,startRefresh]=useTransition();
@@ -49,30 +51,10 @@ export default function StrategySwitch({
   const showSummary = mode === "screen" && selectedId === "summary";
   const canShowLive = selected.status === "live" && selected.id === "netnet_v1";
 
-  function chooseStrategy(id: string) {
-    if (!findStrategy(id) && !(mode==="screen" && id==="summary")) return;
-    setSelectedId(id);
-    // The URL persists selection across pages; do not persist an inactive
-    // strategy as the default when the visitor opens the home page.
-    const url = new URL(window.location.href);
-    url.searchParams.set("strategy", id);
-    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
-    window.dispatchEvent(new CustomEvent("a-share-strategy-change", { detail: id }));
-  }
-
-  return <>
-    <section className="panel strategy-switch-panel" aria-label="策略选择">
-      <div className="strategy-switch-top">
-        <div>
-          <div className="section-kicker">STRATEGY SELECTOR</div>
-          <h2>{mode === "screen" ? "选股策略" : mode === "signals" ? "交易观察策略" : "筛选方法策略"}</h2>
-          
-        </div>
-        {!showSummary && <span className={`strategy-state strategy-state-${(isTechnicalId(selected.id)&&technicalReady||selected.id==="quality_momentum_v0"&&qualityReady)?"live":selected.status}`}>{isTechnicalId(selected.id)&&!technicalReady?"每日筛选待更新":selected.id==="quality_momentum_v0"?(qualityReady?"每日筛选运行中":"每日筛选待更新"):strategyStatusLabel[selected.status]}</span>}
-      </div>
-      {mode!=="methodology"&&<div className="strategy-switch-footer"><button type="button" className="tool-button" onClick={refreshResults} disabled={refreshing}><RefreshCw size={14}/>{refreshing?"更新中…":"刷新筛选结果"}</button></div>}
-      <div className="strategy-switch-picker"><StrategyPicker value={selectedId} onChange={chooseStrategy} label="选择研究策略" extraOptions={mode==="screen"?SUMMARY_OPTIONS:undefined}/></div>
-      {!showSummary && <details className="strategy-context" key={selected.id}>
+  const strategyState = !showSummary && <span className={`strategy-state strategy-state-${(isTechnicalId(selected.id)&&technicalReady||selected.id==="quality_momentum_v0"&&qualityReady)?"live":selected.status}`}>{isTechnicalId(selected.id)&&!technicalReady?"每日筛选待更新":selected.id==="quality_momentum_v0"?(qualityReady?"每日筛选运行中":"每日筛选待更新"):strategyStatusLabel[selected.status]}</span>;
+  const refreshButton = <button type="button" className="tool-button" onClick={refreshResults} disabled={refreshing}><RefreshCw size={14}/>{refreshing?"更新中…":"刷新筛选结果"}</button>;
+  const strategyPicker = <div className="strategy-switch-picker"><StrategyPicker value={selectedId} onChange={chooseStrategy} label="选择研究策略" extraOptions={mode==="screen"?SUMMARY_OPTIONS:undefined}/></div>;
+  const strategyContext = !showSummary && <details className="strategy-context" key={selected.id}>
         <summary>策略参数与数据条件</summary>
         <div className="strategy-context-body">
       <div className="strategy-switch-summary">
@@ -100,8 +82,44 @@ export default function StrategySwitch({
         </Link>
       </div>
         </div>
-      </details>}
-    </section>
+      </details>;
+
+  function chooseStrategy(id: string) {
+    if (!findStrategy(id) && !(mode==="screen" && id==="summary")) return;
+    setSelectedId(id);
+    // The URL persists selection across pages; do not persist an inactive
+    // strategy as the default when the visitor opens the home page.
+    const url = new URL(window.location.href);
+    url.searchParams.set("strategy", id);
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    window.dispatchEvent(new CustomEvent("a-share-strategy-change", { detail: id }));
+  }
+
+  return <>
+    {mode==="screen" ? <header className="page-top screener-page-top">
+      {screenHeader}
+      <div className="screener-strategy-tools" role="group" aria-label="选股策略">
+        {strategyPicker}
+        {strategyState}
+        {strategyContext}
+        {refreshButton}
+      </div>
+      {screenActions}
+    </header> :
+    <section className="panel strategy-switch-panel" aria-label="策略选择">
+      <div className="strategy-switch-top">
+        <div>
+          <div className="section-kicker">STRATEGY SELECTOR</div>
+          <h2>{mode === "screen" ? "选股策略" : mode === "signals" ? "交易观察策略" : "筛选方法策略"}</h2>
+          
+        </div>
+        {strategyState}
+      </div>
+      {mode!=="methodology"&&<div className="strategy-switch-footer">{refreshButton}</div>}
+      {strategyPicker}
+      {strategyContext}
+    </section>}
+
     {showSummary ? <div className="strategy-view-enter">{summary}</div> : mode === "methodology"
       ? <StrategyMethodology key={selected.id} strategy={selected} technicalReady={technicalReady} qualityReady={qualityReady}/>
       : <>
