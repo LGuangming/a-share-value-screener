@@ -51,3 +51,11 @@ class ConsumerTests(unittest.TestCase):
         for key,v in [("initial_cash",True),("max_positions",0),("exposure_cap_percent",40.0),("strategy_id",m.TREND)]:
             with self.assertRaises(ValueError):m.validate(dict(self.p,**{key:v}))
         self.assertEqual(m.arguments(self.p),["run",m.REVERSAL,"100000","10","5","40","none","10"])
+
+    def test_fundamental_identity_separate_and_density_rejected(self):
+        p=dict(self.p,strategy_id="quality_momentum_v0",min_reversal_signals=None)
+        self.assertEqual(m.engine_identity(p),(m.FUND_PROFILE,m.FUND_REVISION))
+        self.assertEqual(m.expected_params(p)["strategy"],"QUALITY")
+        self.assertNotEqual(m.job_id(p),self.id)
+        self.assertEqual(m.validate(p),p)
+        with self.assertRaises(ValueError):m.validate(dict(p,min_reversal_signals=10))

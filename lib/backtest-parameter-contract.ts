@@ -1,7 +1,11 @@
 export const PARAMETER_ENGINE_REVISION="1ef512f0113f7e8e5cbbc72c0d2b077e827819ea";
 export const PARAMETER_SCHEMA="ashare-backtest-parameter-v1";
 export const PARAMETER_PROFILE="bt05_fixed_evidence_2020_2025";
-export const STRATEGY_IDS=["ma_trend_research_v0","oversold_reversion_v0"] as const;
+export const FUNDAMENTAL_ENGINE_REVISION="13deb654fec8581f26d4fdf84cff0fd450656601";
+export const FUNDAMENTAL_PROFILE="fundamental_fixed_evidence_2020_2025_v2";
+export const STRATEGY_IDS=["ma_trend_research_v0","oversold_reversion_v0","netnet_v1","quality_momentum_v0"] as const;
+export function isFundamentalStrategy(id:string){return id==="netnet_v1"||id==="quality_momentum_v0";}
+export function engineIdentity(id:string){return isFundamentalStrategy(id)?{profile:FUNDAMENTAL_PROFILE,engine_revision:FUNDAMENTAL_ENGINE_REVISION}:{profile:PARAMETER_PROFILE,engine_revision:PARAMETER_ENGINE_REVISION};}
 export type ParameterRequest={
   strategy_id:typeof STRATEGY_IDS[number];initial_cash:number;holding_sessions:number;
   max_positions:number;exposure_cap_percent:number;stop_loss_percent:number|null;min_reversal_signals:number|null;
