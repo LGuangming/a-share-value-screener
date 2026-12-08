@@ -17,4 +17,5 @@ jobs:
       - run: python -m py_compile ops/research/run-netnet-cash-election-scenario.py backend/value_screener/netnet_cash_election_scenario.py
       - run: python -m py_compile ops/research/run-quality-exposure-sensitivity.py
       - run: python -m py_compile ops/research/run-quality-cap30-stress.py
+      - run: python -m py_compile ops/research/reconcile-quality-cap30-stress.py
       - run: python -m compileall -q backend/value_screener
