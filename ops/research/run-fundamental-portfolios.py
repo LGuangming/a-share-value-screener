@@ -136,4 +136,11 @@ def main():
         write_new(out/k/"projection.json",result)
         reports[k]={"status":"COMPLETED_NOT_CERTIFIED","formal_backtest_ready":False,"sessions":len(days),"run_id":contracts[k]["run_id"],"projection_sha256":sha256(out/k/"projection.json"),"metrics":result["metrics"]}
     write_new(out/"report.json",{"status":"FUNDAMENTAL_PORTFOLIO_RESEARCH","formal_backtest_ready":False,"results":reports,"signal_manifest_sha256":manifest_hash})
-if __name__=="__main__":main()
+if __name__=="__main__":
+    import traceback,re
+    try:main()
+    except Exception as e:
+        traceback.print_exc()
+        frame=traceback.extract_tb(e.__traceback__)[-1]
+        reason=re.sub("[^A-Z0-9_]","_",str(e).upper())[:100] if type(e) is ValueError and re.fullmatch("[A-Za-z0-9 _-]{1,100}",str(e)) else "CHECK_LOCAL_LOG"
+        write_new(out/"report.json",{"status":"FUNDAMENTAL_EXECUTION_BLOCKED","formal_backtest_ready":False,"exception":type(e).__name__.upper(),"source_file":re.sub("[^A-Z0-9_]","_",Path(frame.filename).name.upper()),"source_line":frame.lineno,"reason":reason})
