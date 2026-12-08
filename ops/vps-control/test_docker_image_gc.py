@@ -43,5 +43,40 @@ class ImageRetentionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             classify([a], set(), set())
 
+class DockerMetadataTests(unittest.TestCase):
+    def test_optional_image_config_and_aliases(self):
+        parse = MODULE["parse_image"]
+        image_id = "sha256:" + "a"*64
+        for config in (None, {}, {"Labels": None}):
+            row = parse({"Id": image_id, "RepoTags": None,
+                         "RepoDigests": None, "Config": config})
+            self.assertEqual(row["id"], image_id)
+            self.assertEqual(row["refs"], [])
+            self.assertIsNone(row["revision"])
+            self.assertEqual(classify([row], set(), set())[0]["decision"], "retain")
+
+    def test_native_metadata_preserves_digest_alias_and_revision(self):
+        image_id = "sha256:" + "b"*64
+        ref = prefix + "worker@" + image_id
+        row = MODULE["parse_image"]({
+            "Id": image_id, "RepoTags": [], "RepoDigests": [ref],
+            "Created": "2026-12-01T00:00:00Z",
+            "Config": {"Labels": {"org.opencontainers.image.revision": "c"*40}}})
+        self.assertEqual(row["refs"], [ref])
+        self.assertEqual(row["revision"], "c"*40)
+
+    def test_full_listing_ids_only(self):
+        normalize = MODULE["listing_id"]
+        self.assertEqual(normalize("d"*64), "sha256:" + "d"*64)
+        self.assertEqual(normalize("sha256:" + "d"*64), "sha256:" + "d"*64)
+        for invalid in ("d"*12, "invalid", ""):
+            with self.assertRaises(ValueError):
+                normalize(invalid)
+
+    def test_invalid_aliases_remain_blocked(self):
+        with self.assertRaises(ValueError):
+            MODULE["parse_image"]({"Id": "sha256:" + "a"*64,
+                                   "RepoTags": "not a list"})
+
 if __name__ == "__main__":
     unittest.main()
