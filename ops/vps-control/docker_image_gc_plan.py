@@ -49,10 +49,15 @@ def plan(inventory, preview, journal, history, now):
         raise ValueError("incomplete local inventory")
     records = doc["records"]
     last_matches = bool(records and records[-1]["pair"] == current)
+    recent_local = all(
+        img["id"] in by_id and img["ref"] in by_id[img["id"]]["refs"]
+        and by_id[img["id"]]["revision"] == p["revision"]
+        for p in recent["certified_pairs"] for img in p["images"].values())
     gates = {
         "current_pair_journal_matches": last_matches,
         "current_release_receipt_matches": preview["current"]["release_receipt_matches"] is True,
         "three_distinct_certified_pairs": recent["certified_distinct_count"] >= 3,
+        "three_distinct_certified_pairs_local": recent["certified_distinct_count"] >= 3 and recent_local,
         "task_and_replay_references_verified": False,
         "all_image_consumers_lock_coverage_verified": False,
         "deletion_authorized": False,
@@ -62,7 +67,8 @@ def plan(inventory, preview, journal, history, now):
     review = {}
     if all(gates[k] for k in ("current_pair_journal_matches",
                             "current_release_receipt_matches",
-                            "three_distinct_certified_pairs")):
+                            "three_distinct_certified_pairs",
+                            "three_distinct_certified_pairs_local")):
         last_use = {}
         for rec in records:
             for img in rec["pair"]["images"].values():
