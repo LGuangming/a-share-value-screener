@@ -716,3 +716,18 @@ test("P2 fundamental queue is opt-in and preserves P1 identity",async()=>{
     fs.rmSync(root,{recursive:true,force:true});
   }
 });
+
+test("investor-facing pages omit internal implementation descriptions but keep research disclosures",()=>{
+  const sw=read("components/strategy-switch.tsx"),result=read("components/backtest-research-results.tsx"),jobs=read("components/backtest-parameter-workspace.tsx"),center=read("app/data-center/page.tsx"),draft=read("components/strategy-draft.tsx");
+  assert.doesNotMatch(sw,/策略结果已随页面加载|切换策略无需重新请求|策略ID：/);
+  assert.match(sw,/刷新筛选结果/);
+  assert.match(sw,/router\.refresh\(\)/);
+  assert.doesNotMatch(result,/源摘要 SHA-256：|<pre[ >]/);
+  assert.match(result,/下载完整回测参数与来源记录/);
+  assert.match(result,/尚未完成正式认证/);
+  assert.match(result,/r\.limitations\.map/);
+  assert.doesNotMatch(jobs,/状态按实际回执更新|状态原因：\{j.error_code\}/);
+  assert.doesNotMatch(center,/不重新读取行情分区|最近数据库任务/);
+  assert.doesNotMatch(draft,/<textarea/);
+  assert.match(draft,/参数预览不会修改当前策略/);
+});
