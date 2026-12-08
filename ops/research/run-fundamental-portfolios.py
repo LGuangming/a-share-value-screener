@@ -27,7 +27,7 @@ from value_screener.archive_paths import RAW_PREFIX
 from value_screener import fundamental_backtest_signals as fs
 NET,QUALITY=fs.NET,fs.QUALITY
 STRATEGIES=(NET,QUALITY)
-SIGNALS=Path("/var/lib/ashare-generic-research-work/issue-6861170549/output")
+SIGNALS=Path("/var/lib/ashare-generic-research-work/issue-6861565067/output")
 REFERENCE=Path("/var/lib/ashare-generic-research-work/issue-6812246758/output/density10_cap40/run.json")
 def need(ok,msg):
     if not ok:raise ValueError(msg)
@@ -53,7 +53,7 @@ def main():
     if not (SIGNALS/"fundamental-signals-manifest.json").is_file():
         write_new(out/"report.json",{"status":"FUNDAMENTAL_SIGNALS_NOT_READY","formal_backtest_ready":False});return
     m=read(SIGNALS/"fundamental-signals-manifest.json");receipt=read(SIGNALS/"report.json")
-    need(m["schema"]=="fundamental-signals-v1" and m["formal_backtest_ready"] is False and receipt["manifest_sha256"]==sha256(SIGNALS/"fundamental-signals-manifest.json") and receipt["signals_sha256"]==m["signals_sha256"],"signal receipt")
+    need(receipt["status"]=="FUNDAMENTAL_SIGNALS_RESEARCH_ONLY" and m["schema"]=="fundamental-signals-v1" and m["formal_backtest_ready"] is False and receipt["manifest_sha256"]==sha256(SIGNALS/"fundamental-signals-manifest.json") and receipt["signals_sha256"]==m["signals_sha256"],"signal receipt")
     manifest_hash=receipt["manifest_sha256"]
     accepted=read(REFERENCE)
     need(accepted["run_id"]=="a2445b83ea651d15f655e9ca9d7f655bc9281d7bf35849107e2a5941768b474a"==bt05.identity({k:v for k,v in accepted.items() if k!="run_id"}),"accepted reference")
@@ -69,7 +69,10 @@ def main():
     days=[d for d in sessions if start<=d<=end]
     need(len(days)==m["sessions"]==1338,"sessions")
     ranked=signal_index(SIGNALS,m,days)
-    raw=Path(read(Path("/etc/ashare-control/maintenance.json"))["archive"])/RAW_PREFIX
+    snapshot=work.parent/"fundamental-financial-v1"
+    raw=snapshot/"raw"
+    need(sha256(snapshot/"manifest.json")==receipt["snapshot_manifest_sha256"],"snapshot manifest identity")
+    need(read(snapshot/"manifest.json")["files"]==m["financial_sources"],"snapshot source identity")
     need(source_identity(raw)==m["financial_sources"],"financial source drift")
     actionpath=work/"settlement-v5/dividend-candidates.json"
     delistingpath=src/"backend/tests/fixtures/bt05-i4-delisting-pilot.json"
