@@ -43,9 +43,14 @@ try:
     cal=Path("/etc/ashare-control/bt05-h1-reference/calendar.json")
     contract=bt04.json_file(work/"settlement-v5/signals/run.json")
     need(sha256(cal)==cfg["calendar_sha256"]==contract["calendar_sha256"],"calendar identity")
+    stage="INDUSTRY_SNAPSHOT"
+    industry=snapshot.parent/"fundamental-industry-v1/industry.json"
+    st=industry.lstat()
+    need(industry.resolve(strict=True)==industry and stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_gid==gid and stat.S_IMODE(st.st_mode)==0o440,"industry snapshot permissions")
+    signals.load_industry(raw,industry)
     stage="SIGNAL_BUILD"
     db=bt04.connect(out)
-    try:report=signals.build(db,raw,Path(cfg["market"]),Path(cfg["security"]),cal,contract,out)
+    try:report=signals.build(db,raw,Path(cfg["market"]),Path(cfg["security"]),cal,contract,out,industry)
     finally:db.close()
     need(sha256(snapshot/"manifest.json")==mh,"snapshot manifest drift")
     report.update(snapshot_manifest_sha256=mh,snapshot_files=len(expected),snapshot_bytes=manifest["bytes"])

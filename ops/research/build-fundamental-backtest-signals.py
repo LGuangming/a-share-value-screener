@@ -21,6 +21,6 @@ contract=bt04.json_file(work/"settlement-v5/signals/run.json")
 signals.require(sha256(cal)==contract["calendar_sha256"],"signal calendar identity")
 db=bt04.connect(out)
 try:
-    report=signals.build(db,raw,Path(cfg["market"]),Path(cfg["security"]),cal,contract,out)
+    report=signals.build(db,raw,Path(cfg["market"]),Path(cfg["security"]),cal,contract,out,snapshot.parent/"fundamental-industry-v1/industry.json")
     write_new(out/"report.json",report)
 finally:db.close()
