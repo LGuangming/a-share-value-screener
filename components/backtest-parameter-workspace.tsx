@@ -1,6 +1,7 @@
 "use client";
 import {useCallback,useEffect,useState} from "react";
 import Link from "next/link";
+import {ChevronDown} from "lucide-react";
 import {validateParameterRequest,type ParameterRequest} from "@/lib/backtest-parameter-contract";
 type Job={job_id:string;state:"queued"|"running"|"completed"|"failed"|"interrupted";parameters:ParameterRequest;submitted_at:string;error_code?:string};
 const labels={queued:"排队中",running:"回测执行中",completed:"已完成",failed:"失败",interrupted:"已中断"};
@@ -44,9 +45,9 @@ export default function BacktestParameterWorkspace({strategyId}:{strategyId:Para
     <label>初始资金（元）<input type="number" min="10000" max="10000000" step="1" value={cash} onChange={e=>setCash(e.target.value)}/></label>
     <label>持仓周期（交易日）<input type="number" min="5" max="20" step="1" value={holding} onChange={e=>setHolding(e.target.value)}/></label>
     <label>最大持仓数<input type="number" min="1" max="10" step="1" value={positions} onChange={e=>setPositions(e.target.value)}/></label>
-    <label>买入仓位上限<select value={cap} onChange={e=>setCap(e.target.value)}>{[20,40,60,80,100].map(n=><option key={n} value={n}>{n}%</option>)}</select></label>
-    <label>止损比例<select value={stop} onChange={e=>setStop(e.target.value)}><option value="none">不设止损</option>{Array.from({length:20},(_,i)=>i+1).map(n=><option key={n} value={n}>{n}%</option>)}</select></label>
-    {reversal&&<label>最低信号数量<select value={density} onChange={e=>setDensity(e.target.value)}><option value="none">不限制</option>{[5,10,15,20].map(n=><option key={n} value={n}>{n}只</option>)}</select></label>}
+    <label>买入仓位上限<span className="backtest-select-shell"><select value={cap} onChange={e=>setCap(e.target.value)}>{[20,40,60,80,100].map(n=><option key={n} value={n}>{n}%</option>)}</select><ChevronDown className="backtest-select-chevron" size={15} aria-hidden="true"/></span></label>
+    <label>止损比例<span className="backtest-select-shell"><select value={stop} onChange={e=>setStop(e.target.value)}><option value="none">不设止损</option>{Array.from({length:20},(_,i)=>i+1).map(n=><option key={n} value={n}>{n}%</option>)}</select><ChevronDown className="backtest-select-chevron" size={15} aria-hidden="true"/></span></label>
+    {reversal&&<label>最低信号数量<span className="backtest-select-shell"><select value={density} onChange={e=>setDensity(e.target.value)}><option value="none">不限制</option>{[5,10,15,20].map(n=><option key={n} value={n}>{n}只</option>)}</select><ChevronDown className="backtest-select-chevron" size={15} aria-hidden="true"/></span></label>}
     <button type="button" className="filter-button" disabled={!params||busy||!loaded||!!error} onClick={submit}>{busy?"提交中…":"运行回测"}</button>
     <p role="status">{notice}</p>
     <h3>历史任务（当前策略）</h3>
