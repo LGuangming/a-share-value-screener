@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Execute two independent fundamental portfolios with the accepted P1 execution kernel.
+
+No engine modification, no retry or relaxed action settlement, no production writes.
+"""
+from dataclasses import asdict
+from datetime import date
+import fcntl
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+from collections import defaultdict
+from math import isfinite
+
+src=Path(os.environ["ASHARE_SOURCE_ROOT"]);out=Path(os.environ["ASHARE_JOB_OUTPUT"])
+sys.path.insert(0,str(src/"backend"))
+from value_screener import bt05_research as bt05, bt04_research as bt04, bt05_actions
+from value_screener.bt05_portfolio import Portfolio
+from value_screener.bt05_actions import Actions
+from value_screener.bt05_delistings import Delistings
+from value_screener.backtest_engine import BacktestConfig
+from value_screener.technical_research import sha256,write_new
+from value_screener.backtest_financial_daily import source_identity
+from value_screener.archive_paths import RAW_PREFIX
+from value_screener import fundamental_backtest_signals as fs
+NET,QUALITY=fs.NET,fs.QUALITY
+STRATEGIES=(NET,QUALITY)
+SIGNALS=Path("/var/lib/ashare-generic-research-work/issue-6861170549/output")
+REFERENCE=Path("/var/lib/ashare-generic-research-work/issue-6812246758/output/density10_cap40/run.json")
+def need(ok,msg):
+    if not ok:raise ValueError(msg)
+def read(p):return bt04.json_file(p)
+def signal_index(root,m,days):
+    p=root/"fundamental-signals.jsonl";need(not p.is_symlink() and p.stat().st_size<=64*1024**2 and sha256(p)==m["signals_sha256"],"signal file identity")
+    scheduled=set(days[::m["rebalance_sessions"]])
+    need(m["rebalance_sessions"]==20 and set(m["coverage_by_day"])=={d.isoformat() for d in scheduled},"schedule")
+    ranked=defaultdict(lambda:defaultdict(list));seen=set();counts={NET:0,QUALITY:0}
+    for line in p.open():
+        x=json.loads(line);k=x["strategy_id"];day=date.fromisoformat(x["day"]);code=x["ts_code"];score=x["score"]
+        need(k in STRATEGIES and day in scheduled and bt05.MAINBOARD.fullmatch(code) and type(score) in (float,int) and isfinite(score),"invalid signal")
+        key=(k,day,code);need(key not in seen,"duplicate signal");seen.add(key)
+        counts[k]+=1;ranked[day][k].append((code,score))
+    need(counts=={NET:m["totals"]["net_signals"],QUALITY:m["totals"]["quality_signals"]},"signal count")
+    for day in scheduled:
+        for k,n in ((NET,"net_signals"),(QUALITY,"quality_signals")):
+            need(len(ranked[day][k])==m["coverage_by_day"][day.isoformat()][n],"daily count")
+            ranked[day][k]=[c for c,s in sorted(ranked[day][k],key=lambda x:(-x[1],x[0]))]
+    return ranked
+
+def main():
+    if not (SIGNALS/"fundamental-signals-manifest.json").is_file():
+        write_new(out/"report.json",{"status":"FUNDAMENTAL_SIGNALS_NOT_READY","formal_backtest_ready":False});return
+    m=read(SIGNALS/"fundamental-signals-manifest.json");receipt=read(SIGNALS/"report.json")
+    need(m["schema"]=="fundamental-signals-v1" and m["formal_backtest_ready"] is False and receipt["manifest_sha256"]==sha256(SIGNALS/"fundamental-signals-manifest.json") and receipt["signals_sha256"]==m["signals_sha256"],"signal receipt")
+    manifest_hash=receipt["manifest_sha256"]
+    accepted=read(REFERENCE)
+    need(accepted["run_id"]=="a2445b83ea651d15f655e9ca9d7f655bc9281d7bf35849107e2a5941768b474a"==bt05.identity({k:v for k,v in accepted.items() if k!="run_id"}),"accepted reference")
+    for name,h in accepted["code_sha256"].items():need(sha256(src/"backend/value_screener"/name)==h,"accepted engine hash")
+    work=Path(os.environ["ASHARE_RESEARCH_INPUT"])/"bt05-h1-v3"
+    cfg=read(Path("/etc/ashare-control/h1-v5.json"))
+    source=read(work/"settlement-v5/signals/run.json")
+    cal=Path("/etc/ashare-control/bt05-h1-reference/calendar.json")
+    need(sha256(cal)==cfg["calendar_sha256"]==source["calendar_sha256"],"calendar")
+    start,end,warmup=(date.fromisoformat(source[k]) for k in ("start","end","warmup"))
+    need(m["start"]==start.isoformat() and m["end"]==end.isoformat(),"interval")
+    sessions=bt04.read_calendar(cal,warmup,end)
+    days=[d for d in sessions if start<=d<=end]
+    need(len(days)==m["sessions"]==1338,"sessions")
+    ranked=signal_index(SIGNALS,m,days)
+    raw=Path(read(Path("/etc/ashare-control/maintenance.json"))["archive"])/RAW_PREFIX
+    need(source_identity(raw)==m["financial_sources"],"financial source drift")
+    actionpath=work/"settlement-v5/dividend-candidates.json"
+    delistingpath=src/"backend/tests/fixtures/bt05-i4-delisting-pilot.json"
+    ah=accepted["action_input_sha256"];dh=accepted["delisting_input_sha256"]
+    need(sha256(actionpath)==ah and sha256(delistingpath)==dh,"action identity")
+    actions,action_hash=Actions.load(actionpath,sessions,start,end,ah)
+    delistings,delisting_hash=Delistings.load(delistingpath,sessions,start,end)
+    provider=bt05_actions.provider_document(actionpath,ah)
+    need(provider["market_inputs"]==source["inputs"]==accepted["inputs"]==m["market_security_inputs"] and provider["calendar_sha256"]==sha256(cal),"action scope")
+    need(provider["from"]==start.isoformat() and provider["through"]==end.isoformat() and provider["warmup"]==warmup.isoformat(),"action interval")
+    config=BacktestConfig(**dict(accepted["config"],initial_cash=100000,holding_sessions=20,max_positions=5,stop_loss_rate=None))
+    fees,fee_hash=bt05.load_fees(None,config,start,end)
+    need(fees.record()==accepted["fee_periods"],"fee assumptions")
+    reports={};portfolios={};contracts={};refs={k:[] for k in STRATEGIES};prior={k:None for k in STRATEGIES}
+    for k in STRATEGIES:
+        path=out/k;path.mkdir()
+        contract={"version":1,"status":bt05.STATUS,"formal_backtest_ready":False,"strategies":[k],"start":start.isoformat(),"end":end.isoformat(),"config":asdict(config),"inputs":source["inputs"],"fee_periods":fees.record(),"fee_input_sha256":fee_hash,"action_input_sha256":action_hash,"action_policy":bt05_actions.PROVIDER_POLICY,"delisting_input_sha256":delisting_hash,"delisting_policy":accepted["delisting_policy"],"code_sha256":{**accepted["code_sha256"],"fundamental_backtest_signals.py":sha256(src/"backend/value_screener/fundamental_backtest_signals.py"),"run-fundamental-portfolios.py":sha256(Path(__file__))},"fundamental_signal_manifest_sha256":manifest_hash,"fundamental_signal_sha256":m["signals_sha256"],"rebalance_sessions":20,"limitations":[x for x in m["limitations"] if x!="no_execution_yet"]+accepted["limitations"]+["fixed_holding_20_sessions_not_forced_rebalance","fundamental_research_not_certified"]}
+        rid=bt05.identity(contract);record={"run_id":rid,**contract};contracts[k]=record
+        write_new(path/"run.json",record);portfolios[k]=Portfolio(config,fees,actions,delistings)
+    ages={};rows_seen=0
+    with (work/"pipeline.lock").open("rb") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        db=bt04.connect(out)
+        try:
+            mf,sf,inputs=bt04.receipts(db,Path(cfg["market"]),Path(cfg["security"]),sessions)
+            need(inputs==accepted["inputs"],"market identity")
+            for i,(_,ds) in enumerate(bt04.expected(sessions).items()):
+                records={k:[] for k in portfolios};exec_days=[d for d in ds if start<=d<=end]
+                if not portfolios:break
+                for day,bars,eligible,factors in bt05.partition_days(db,mf[i],sf[i],ds,ages,source["technical_config"]["min_listing_sessions"]):
+                    rows_seen+=len(bars)
+                    if day<start:continue
+                    for k,p in list(portfolios.items()):
+                        try:records[k].append(p.step(day,bars,eligible,factors,ranked.get(day,{}).get(k,[])))
+                        except ValueError as e:
+                            # Fail closed for this strategy; no fabricated partial return.
+                            print("FUNDAMENTAL_PORTFOLIO_BLOCKED",k,day,str(e),flush=True)
+                            reports[k]={"status":"EXECUTION_BLOCKED","blocked_day":int(day.strftime("%Y%m%d")),"completed_sessions":p.index,"formal_backtest_ready":False}
+                            del portfolios[k]
+                if not exec_days:continue
+                month=exec_days[0].strftime("%Y-%m")
+                for k,p in portfolios.items():
+                    name="month-"+month+".json"
+                    body={"run_id":contracts[k]["run_id"],"month":month,"previous_hash":prior[k],"sessions":[d.isoformat() for d in exec_days],"rows_seen":rows_seen,"ages":dict(ages),"portfolios":{k:p.checkpoint()},"records":{k:records[k]}}
+                    h=bt05.identity(body);write_new(out/k/name,{"body":body,"sha256":h})
+                    prior[k]=h;refs[k].append({"file":name,"sha256":h})
+            _,_,after=bt04.receipts(db,Path(cfg["market"]),Path(cfg["security"]),sessions)
+            need(after==inputs and source_identity(raw)==m["financial_sources"] and sha256(actionpath)==ah and sha256(delistingpath)==dh and sha256(cal)==source["calendar_sha256"] and sha256(SIGNALS/"fundamental-signals-manifest.json")==manifest_hash and sha256(SIGNALS/"fundamental-signals.jsonl")==m["signals_sha256"],"input drift")
+        finally:db.close()
+    spec=importlib.util.spec_from_file_location("exporter",src/"ops/research/export-fundamental-research.py")
+    exporter=importlib.util.module_from_spec(spec);spec.loader.exec_module(exporter)
+    for k,p in portfolios.items():
+        need(p.index+1==len(days),"session coverage")
+        summary={"run_id":contracts[k]["run_id"],"status":bt05.STATUS,"formal_backtest_ready":False,"sessions":len(days),"rows_seen_including_warmup":rows_seen,"checkpoints":refs[k],"results":{k:{"metrics":p.metrics(),"final_positions":p.checkpoint()["holdings"],"final_cash":p.cash,"final_dividend_receivables":p.checkpoint()["receivables"]}}}
+        write_new(out/k/"summary.json",summary)
+        result=exporter.export_run(out/k)[k]
+        write_new(out/k/"projection.json",result)
+        reports[k]={"status":"COMPLETED_NOT_CERTIFIED","formal_backtest_ready":False,"sessions":len(days),"run_id":contracts[k]["run_id"],"projection_sha256":sha256(out/k/"projection.json"),"metrics":result["metrics"]}
+    write_new(out/"report.json",{"status":"FUNDAMENTAL_PORTFOLIO_RESEARCH","formal_backtest_ready":False,"results":reports,"signal_manifest_sha256":manifest_hash})
+if __name__=="__main__":main()
