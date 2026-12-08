@@ -21,6 +21,30 @@ REPOS.update({PREFIX + role + "-test-pr28": "test-" + role
               for role in ("web", "worker")})
 ID = re.compile(r"sha256:[a-f0-9]{64}")
 REV = re.compile(r"[a-f0-9]{40}")
+STAGE = "startup"
+
+
+def stage(name):
+    global STAGE
+    STAGE = name
+
+
+def blocked_report(exc):
+    # Only fixed stage names and exception categories, never raw exception text.
+    if isinstance(exc, BlockingIOError) and STAGE == "pipeline_lock_acquire":
+        reason = "pipeline_busy"
+    elif isinstance(exc, FileNotFoundError):
+        reason = "required_path_missing"
+    elif isinstance(exc, PermissionError):
+        reason = "permission_denied"
+    elif isinstance(exc, subprocess.TimeoutExpired):
+        reason = "docker_timeout"
+    elif isinstance(exc, (ValueError, KeyError, TypeError)):
+        reason = "validation_or_format_failed"
+    else:
+        reason = "unexpected_error"
+    return {"status": "DC10_IMAGE_GC_PREFLIGHT_BLOCKED",
+            "stage": STAGE, "reason": reason, "apply_enabled": False}
 
 
 def require_id(value):
@@ -96,32 +120,41 @@ def inventory():
     compose = ["compose", "-p", "ashare", "--env-file", str(CONF),
                "-f", "compose.yaml", "-f", "compose.loopback.yaml", "--profile", "worker"]
     # Resolved config is used only in memory. Never publish the config or environment.
+    stage("compose_config")
     services = json.loads(run(compose + ["config", "--format", "json"]))["services"]
     configured = {}
     for role in ("web", "worker"):
+        stage("compose_" + role + "_digest")
         ref = services[role]["image"]
         if not isinstance(ref, str) or not re.fullmatch(
                 re.escape(PREFIX + role) + r"@sha256:[a-f0-9]{64}", ref):
             raise ValueError("current compose image is not an immutable production digest")
+        stage("compose_" + role + "_image_inspect")
         configured[role] = inspect_image(ref)
+    stage("production_web_container_lookup")
     web = run(compose + ["ps", "-q", "web"])
     if not re.fullmatch(r"[a-f0-9]{12,64}", web):
         raise ValueError("unexpected production web container")
+    stage("production_web_health_and_image")
     actual, state, health = run(["container", "inspect", "--format",
         '{{.Image}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}',
         web]).split()
     if require_id(actual) != configured["web"]["id"] or (state, health) != ("running", "healthy"):
         raise ValueError("current web image or health mismatch")
+    stage("container_inventory")
     container_ids = set()
     for cid in set(run(["ps", "-aq", "--no-trunc"]).splitlines()):
         if not re.fullmatch(r"[a-f0-9]{64}", cid):
             raise ValueError("unexpected container identifier")
         container_ids.add(require_id(run(["container", "inspect", "--format", "{{.Image}}", cid])))
-    images = [inspect_image(require_id(ref)) for ref in
-              sorted(set(run(["image", "ls", "-aq", "--no-trunc"]).splitlines()))]
+    stage("image_inventory_list")
+    refs = sorted(set(run(["image", "ls", "-aq", "--no-trunc"]).splitlines()))
+    stage("image_inventory_inspect")
+    images = [inspect_image(require_id(ref)) for ref in refs]
     # Resolve aliases to canonical IDs and deduplicate.
     unique = {image["id"]: image for image in images}
     configured_ids = {image["id"] for image in configured.values()}
+    stage("inventory_consistency")
     if not (container_ids | configured_ids) <= set(unique):
         raise ValueError("inventory changed or incomplete")
     return {"status": "DC10_IMAGE_GC_PREFLIGHT_V1", "mode": "read_only",
@@ -137,14 +170,19 @@ def inventory():
 def main():
     if sys.argv[1:] != ["--dry-run"] or os.geteuid() != 0:
         raise SystemExit("root-only read-only usage: docker-image-gc.py --dry-run")
-    for path in (APP, CONF, APP / "compose.yaml", APP / "compose.loopback.yaml"):
+    for name, path in (("app", APP), ("env", CONF), ("compose", APP / "compose.yaml"),
+                       ("compose_loopback", APP / "compose.loopback.yaml")):
+        stage("trusted_" + name)
         trusted(path)
     # Existing lock only: do not create, replace, or change its permissions.
+    stage("pipeline_lock_open")
     fd = os.open(LOCK, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
+        stage("pipeline_lock_permissions")
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_nlink != 1:
             raise ValueError("untrusted production lock")
+        stage("pipeline_lock_acquire")
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         print(json.dumps(inventory(), indent=2))
     finally:
@@ -154,8 +192,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
+    except Exception as exc:
         # No tracebacks or raw subprocess output: potential credential exposure.
-        print(json.dumps({"status": "DC10_IMAGE_GC_PREFLIGHT_BLOCKED",
-                          "apply_enabled": False}), file=sys.stderr)
+        print(json.dumps(blocked_report(exc)), file=sys.stderr)
         sys.exit(1)
