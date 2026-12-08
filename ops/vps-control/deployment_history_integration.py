@@ -151,7 +151,17 @@ def locked():
     # Reacquire both only AFTER updater exits, in the same order, nonblocking.
     with contextlib.ExitStack() as stack:
         for path in LOCKS:
-            trusted(path)
+            # /run/lock can legitimately be root-owned mode 1777.
+            # Sticky ownership plus root-owned single-link file prevents
+            # unprivileged replacement. All higher ancestors must be trusted.
+            if path.parent.resolve() != path.parent:
+                raise ValueError("symlinked lock directory")
+            for parent in path.parents:
+                info = parent.stat()
+                if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+                        or (info.st_mode & 0o022 and
+                            (parent != path.parent or not info.st_mode & stat.S_ISVTX))):
+                    raise ValueError("untrusted lock directory")
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
             stack.callback(os.close, fd)
             info = os.fstat(fd)
