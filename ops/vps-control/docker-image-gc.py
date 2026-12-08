@@ -170,6 +170,80 @@ def enumerate_images(refs):
     return images
 
 
+def pair_from_refs(refs, images):
+    """Resolve immutable refs, not digest suffixes or creation timestamps."""
+    pair = {}
+    for role in ("web", "worker"):
+        matches = sorted(set(ref for ref in refs if re.fullmatch(
+            re.escape(PREFIX + role) + r"@sha256:[a-f0-9]{64}", ref)))
+        if len(matches) != 1:
+            return None
+        ref = matches[0]
+        local = [img for img in images if ref in img["refs"]]
+        if len(local) > 1:
+            raise ValueError("ambiguous image alias")
+        pair[role] = {"ref": ref, "id": local[0]["id"] if local else None,
+                      "revision": local[0]["revision"] if local else None}
+    revisions = {v["revision"] for v in pair.values()}
+    matched = len(revisions) == 1 and None not in revisions
+    return {"images": pair, "revision": pair["web"]["revision"] if matched else None,
+            "local_pair_verified": matched}
+
+
+def history_preview(report, receipt, rollback_records):
+    current = pair_from_refs([v["ref"] for v in report["configured"].values()],
+                             report["images"])
+    if current is None or not current["local_pair_verified"]:
+        raise ValueError("current pair revision mismatch")
+    for role, image in current["images"].items():
+        if image["id"] != report["configured"][role]["id"]:
+            raise ValueError("current alias mismatch")
+    receipt_matches = (receipt.get("complete") is True
+                       and receipt.get("revision") == current["revision"]
+                       and all(receipt.get(role + "_image") == current["images"][role]["ref"]
+                               for role in ("web", "worker")))
+    current["evidence"] = "healthy_web_and_current_compose"
+    current["release_receipt_matches"] = receipt_matches
+    current["deployment_authorized"] = receipt.get("deployment_authorized") is True
+    current["successful_deploy_certified"] = False
+    records = []
+    protected = {img["id"] for img in current["images"].values()}
+    for name, refs in rollback_records:
+        pair = pair_from_refs(refs, report["images"])
+        # Protect every locally present reference even if a record is partial.
+        protected.update(img["id"] for img in report["images"]
+                         if set(img["refs"]) & set(refs))
+        records.append({"source": name, "pair": pair,
+                        "successful_deploy_certified": False})
+    return {"status": "DC10_DEPLOYMENT_HISTORY_PREVIEW_V1",
+            "mode": "read_only", "apply_enabled": False,
+            "captured_unix": report["captured_unix"],
+            "current": current, "rollback_records": records,
+            "protected_image_ids": sorted(protected),
+            "blockers": report["blockers"]}
+
+
+def read_history(report):
+    stage("history_release_receipt")
+    path = CONF.parent / "production-release.json"
+    trusted(path)
+    receipt = json.loads(path.read_text())
+    if not isinstance(receipt, dict):
+        raise ValueError("invalid release receipt")
+    stage("history_rollback_records")
+    pattern = re.compile(re.escape(PREFIX) + r"(?:web|worker)@sha256:[a-f0-9]{64}(?![a-f0-9])")
+    records = []
+    for path in sorted(CONF.parent.glob(".env.rollback-*")):
+        if not re.fullmatch(r"\.env\.rollback-[A-Za-z0-9_-]{1,80}", path.name):
+            raise ValueError("unexpected rollback name")
+        trusted(path)
+        if not path.is_file() or path.stat().st_size > 1048576:
+            raise ValueError("unexpected rollback file")
+        records.append((path.name, pattern.findall(path.read_text())))
+    stage("history_pair_validation")
+    return history_preview(report, receipt, records)
+
+
 def inventory():
     compose = ["compose", "-p", "ashare", "--env-file", str(CONF),
                "-f", "compose.yaml", "-f", "compose.loopback.yaml", "--profile", "worker"]
@@ -185,6 +259,7 @@ def inventory():
             raise ValueError("current compose image is not an immutable production digest")
         stage("compose_" + role + "_image_inspect")
         configured[role] = inspect_image(ref)
+        configured[role]["ref"] = ref
     stage("production_web_container_lookup")
     web = run(compose + ["ps", "-q", "web"])
     if not re.fullmatch(r"[a-f0-9]{12,64}", web):
@@ -224,14 +299,14 @@ def inventory():
             "blockers": ["verified_successful_pair_history_missing",
                          "pending_task_and_replay_references_not_validated",
                          "lock_coverage_not_validated"],
-            "configured": {role: {"id": img["id"], "revision": img["revision"]}
+            "configured": {role: {"id": img["id"], "revision": img["revision"], "ref": img["ref"]}
                            for role, img in configured.items()},
             "images": classify(unique.values(), container_ids, configured_ids)}
 
 
 def main():
-    if sys.argv[1:] != ["--dry-run"] or os.geteuid() != 0:
-        raise SystemExit("root-only read-only usage: docker-image-gc.py --dry-run")
+    if sys.argv[1:] not in (["--dry-run"], ["--history-preview"]) or os.geteuid() != 0:
+        raise SystemExit("root-only read-only usage: docker-image-gc.py --dry-run or --history-preview")
     for name, path in (("app", APP), ("env", CONF), ("compose", APP / "compose.yaml"),
                        ("compose_loopback", APP / "compose.loopback.yaml")):
         stage("trusted_" + name)
@@ -246,7 +321,10 @@ def main():
             raise ValueError("untrusted production lock")
         stage("pipeline_lock_acquire")
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        print(json.dumps(inventory(), indent=2))
+        report = inventory()
+        if sys.argv[1:] == ["--history-preview"]:
+            report = read_history(report)
+        print(json.dumps(report, indent=2))
     finally:
         os.close(fd)
 
