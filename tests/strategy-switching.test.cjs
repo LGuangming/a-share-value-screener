@@ -610,6 +610,16 @@ test("research result reader isolates strategies, preserves negative returns and
     assert.ok((await m.exports.readResearchResult(ids[0])).result.metrics.total_return<0);
     assert.ok((await m.exports.readResearchResult(ids[1])).result.metrics.total_return>0);
     assert.deepEqual(await m.exports.readResearchResult("netnet_v1"),{result:null,unavailable:false});
+    const net={schema:"ashare-fundamental-backtest-research-v1",formal_backtest_ready:false,result:result("netnet_v1",95)};
+    fs.writeFileSync(path.join(dir,"netnet_v1.json"),JSON.stringify(net));
+    assert.ok((await m.exports.readResearchResult("netnet_v1")).result.metrics.total_return<0);
+    assert.deepEqual(await m.exports.readResearchResult("quality_momentum_v0"),{result:null,unavailable:false});
+    fs.writeFileSync(path.join(dir,"quality_momentum_v0.json"),JSON.stringify(net));
+    assert.deepEqual(await m.exports.readResearchResult("quality_momentum_v0"),{result:null,unavailable:true});
+    assert.ok((await m.exports.readResearchResult(ids[1])).result.metrics.total_return>0);
+    fs.writeFileSync(path.join(dir,"netnet_v1.json"),JSON.stringify({...net,formal_backtest_ready:true}));
+    assert.deepEqual(await m.exports.readResearchResult("netnet_v1"),{result:null,unavailable:true});
+
     const prior=doc.results[ids[0]].metrics.total_return;
     doc.results[ids[0]].metrics.total_return=.9;save();
     assert.deepEqual(await m.exports.readResearchResult(ids[0]),{result:null,unavailable:true});

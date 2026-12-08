@@ -8,6 +8,7 @@ type Trade={ts_code:string;entry_day:string;exit_day:string;shares:number;entry_
 type Holding={ts_code:string;size:number;entry_day:string;entry_price:number};
 export type ResearchResult={strategy_id:string;code_sha256:Record<string,string>;run_id:string;start:string;end:string;actual_first_day:string;actual_last_day:string;sessions:number;initial_cash:number;metrics:Record<string,number|null>;config:Record<string,unknown>;fee_periods:unknown;policy?:Record<string,unknown>;limitations:string[];source_summary_sha256:string;equity:Point[];monthly:{month:string;return:number|null}[];trades:Trade[];holdings:Holding[]};
 const IDS=new Set(["ma_trend_research_v0","oversold_reversion_v0"]);
+const FUNDAMENTAL_IDS=new Set(["netnet_v1","quality_momentum_v0"]);
 const MAX=8*1024*1024;
 const finite=(v:unknown):v is number=>typeof v==="number"&&Number.isFinite(v);
 const day=(v:unknown):v is string=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -48,11 +49,12 @@ export function validResearchResult(x:ResearchResult,id:string):boolean{
     &&Array.isArray(x.holdings)&&x.holdings.length===x.metrics.open_positions&&x.holdings.every(h=>code(h.ts_code)&&day(h.entry_day)&&finite(h.size)&&finite(h.entry_price))&&reconcile(x);
 }
 export async function readResearchResult(id:string):Promise<{result:ResearchResult|null;unavailable:boolean}>{
-  if(!IDS.has(id))return {result:null,unavailable:false};
+  const fundamental=FUNDAMENTAL_IDS.has(id);
+  if(!IDS.has(id)&&!fundamental)return {result:null,unavailable:false};
   if(process.env.ARCHIVE_STORAGE_DRIVER!=="local"||!process.env.ARCHIVE_LOCAL_ROOT)return {result:null,unavailable:false};
   try{
     const root=await realpath(process.env.ARCHIVE_LOCAL_ROOT);
-    const path=join(root,"backtest-publication","v1","results.json");
+    const path=join(root,"backtest-publication","v1",fundamental?id+".json":"results.json");
     if(await realpath(path)!==path)throw Error("Unsafe publication path");
     const f=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
     try{
@@ -67,6 +69,10 @@ export async function readResearchResult(id:string):Promise<{result:ResearchResu
       }
       if(read!==stat.size)throw Error("Publication changed");
       const doc=JSON.parse(bytes.subarray(0,read).toString("utf8"));
+      if(fundamental){
+        if(doc.schema!=="ashare-fundamental-backtest-research-v1"||doc.formal_backtest_ready!==false||!validResearchResult(doc.result,id))throw Error("Invalid fundamental publication");
+        return {result:doc.result as ResearchResult,unavailable:false};
+      }
       if(doc.schema!=="ashare-backtest-research-v1"||doc.formal_backtest_ready!==false||!doc.results
         ||Object.keys(doc.results).length!==IDS.size||![...IDS].every(k=>validResearchResult(doc.results[k],k)))throw Error("Invalid publication");
       return {result:doc.results[id] as ResearchResult,unavailable:false};
