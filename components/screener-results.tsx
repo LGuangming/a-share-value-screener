@@ -208,7 +208,7 @@ export default function ScreenerResults({ rows, initial, fullScope }: {
 
   return <>
     <section className="netnet-parameter-panel" aria-label="即时筛选参数">
-      <div className="netnet-parameter-heading"><strong>即时筛选参数</strong><small>{fullScope?"全量预计算":"已加载样本"} {rows.length.toLocaleString("zh-CN")} 只</small></div>
+      <div className="netnet-parameter-heading"><strong>即时筛选参数</strong><small>{fullScope?"全量股票":"可用股票"} {rows.length.toLocaleString("zh-CN")} 只</small></div>
       <div className="netnet-parameter-controls">
         <label className="screen-bound"><span>股价≤</span><input aria-label="最高价格" type="number" min="0" step="any" placeholder="不限" value={priceInput} onChange={e=>{const v=e.target.value;if(v===""||parseBound(v)!==null)setFilter("max_price",v,()=>setPriceInput(v));}}/><span>元</span></label>
         <select aria-label="NCAV最低覆盖率" value={minCoverage}
@@ -223,12 +223,12 @@ export default function ScreenerResults({ rows, initial, fullScope }: {
       </div>
     </section>
     <div className="stats-grid" aria-live="polite">
-      <div className="stat-card"><span><Layers size={16}/>筛选预检股票</span><strong>{counts.total.toLocaleString("zh-CN")}</strong><small>当前筛选 {counts.total.toLocaleString("zh-CN")} / {rows.length.toLocaleString("zh-CN")} 只</small><small className="netnet-total-note">{fullScope?"全量预计算":"已加载样本"}：{rows.length.toLocaleString("zh-CN")} 只</small></div>
+      <div className="stat-card"><span><Layers size={16}/>筛选预检股票</span><strong>{counts.total.toLocaleString("zh-CN")}</strong><small>当前筛选 {counts.total.toLocaleString("zh-CN")} / {rows.length.toLocaleString("zh-CN")} 只</small><small className="netnet-total-note">{fullScope?"全量股票":"可用股票"}：{rows.length.toLocaleString("zh-CN")} 只</small></div>
       <div className="stat-card"><span><ShieldCheck size={16}/>满足NCAV门槛</span><strong className="stat-green">{counts.candidates.toLocaleString("zh-CN")}</strong><small>覆盖率≥{minCoverage*100}%且未被排除</small></div>
       <button type="button" className={`stat-card stress-stat-action${view==="stress"?" is-selected":""}`} aria-pressed={view==="stress"} aria-label={`查看压力测试通过的${counts.stress}只严格候选股票`} onClick={()=>{setFilter("view","stress",()=>setView("stress"));setQ("");setSearchHeight(undefined);setSuggestionsOpen(false);setHighlightedIndex(-1);}}><span><BarChart3 size={16}/>压力测试通过 <ArrowRight size={14} className="stress-stat-arrow"/></span><strong className="stat-green">{counts.stress.toLocaleString("zh-CN")}</strong><small>调整后覆盖率≥100% · {view==="stress"?"已选中":"点击查看"}</small></button>
       <div className="stat-card"><span><AlertTriangle size={16}/>财报待核验</span><strong className="stat-orange">{counts.gaps.toLocaleString("zh-CN")}</strong><small>缺失及过期报告</small><small style={{display:"block"}}>金融股忽略 {counts.ignored.toLocaleString("zh-CN")} 只（不适用NCAV，非财报短缺）</small></div>
     </div>
-    {!fullScope&&<p className="source-note" role="status">当前为旧预筛快照或全量数据未就绪，放宽条件可能无法覆盖全部主板股票。</p>}
+    {!fullScope&&<p className="source-note" role="status">当前数据覆盖不完整，放宽筛选条件后仍可能遗漏部分主板股票。</p>}
     <section className="panel market-panel">
     <div className="panel-heading"><div><div className="section-kicker">SCREENER RESULTS · NET-NET</div>
       <h2>Net-Net筛选结果 <span className="count-badge" aria-live="polite">{filtered.length}</span></h2>

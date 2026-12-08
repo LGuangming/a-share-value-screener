@@ -683,7 +683,7 @@ test("P1 queue is disabled by default, deduplicates requests and enforces pendin
 
 test("shared strategy picker preserves keyboard and parameter dropdown controls",()=>{const p=read("components/backtest-strategy-panel.tsx"),s=read("components/strategy-picker.tsx"),w=read("components/backtest-parameter-workspace.tsx"),c=read("app/theme-orange.css");assert.ok(p.includes("<StrategyPicker"));assert.ok(s.includes("options=strategies"));assert.ok(s.includes("groupStrategyOptions(all,query)"));assert.ok(s.includes('aria-pressed={option.id===value}'));assert.ok(s.includes('aria-expanded={open&&!disabled}'));assert.ok(s.includes('onKeyDown={navigate}'));assert.ok(s.includes('useDismissOnOutside'));assert.ok(s.includes('if(next!==value)onChange(next)'));assert.doesNotMatch(p,/<select/);assert.match(w,/backtest-select-shell/);assert.match(c,/\.backtest-select-shell:focus-within/);assert.match(c,/appearance:none/);});
 test("strategy picker automatically groups and searches new catalog entries without a fixed ID list",()=>{const ts=require("typescript"),m={exports:{}};new Function("module","exports",ts.transpileModule(read("lib/strategy-picker.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(m,m.exports);const group=m.exports.groupStrategyOptions;const items=[...JSON.parse(read("strategies/catalog.json")),...Array.from({length:50},(_,i)=>({id:"future_"+i,name:"新策略 "+i,family:"组合策略",description:"动态配置"})),{id:"unknown",name:"未分类策略",family:""}];assert.equal(group(items,"").flatMap(g=>g.options).length,items.length);assert.equal(group(items,"组合策略")[0].options.length,50);assert.equal(group(items,"FUTURE_49 动态")[0].options[0].id,"future_49");assert.equal(group(items,"其他策略")[0].options[0].id,"unknown");assert.equal(group(items,"not-found").length,0);assert.equal(group(items,"ma20/50")[0].options[0].id,"ma_trend_research_v0");});
-test("backtest dashboard uses published values and real dates without simulated benchmark",()=>{const p=read("components/backtest-research-results.tsx"),chart=read("components/backtest-series-chart.tsx");for(const key of ["total_return","annualized_return","max_drawdown","economic_profit_factor","economic_win_rate","sharpe_zero_rf","closed_trades","delisting_settlements","fees_paid"])assert.ok(p.includes("m."+key));assert.ok(p.includes('day:p.day,value:p.equity/r.initial_cash'));assert.ok(p.includes('day:p.day,value:p.drawdown'));assert.ok(p.includes('未提供独立基准序列'));assert.ok(p.includes('未认证'));assert.ok(p.includes('v==null?"bt-heat-missing"'));assert.ok(chart.includes('onKeyDown'));assert.ok(chart.includes('onPointerMove'));assert.ok(chart.includes('points[i].day'));});
+test("backtest dashboard uses published values and real dates without simulated benchmark",()=>{const p=read("components/backtest-research-results.tsx"),chart=read("components/backtest-series-chart.tsx");for(const key of ["total_return","annualized_return","max_drawdown","economic_profit_factor","economic_win_rate","sharpe_zero_rf","closed_trades","delisting_settlements","fees_paid"])assert.ok(p.includes("m."+key));assert.ok(p.includes('day:p.day,value:p.equity/r.initial_cash'));assert.ok(p.includes('day:p.day,value:p.drawdown'));assert.ok(p.includes('暂无基准收益及超额收益数据'));assert.ok(p.includes('未认证'));assert.ok(p.includes('v==null?"bt-heat-missing"'));assert.ok(chart.includes('onKeyDown'));assert.ok(chart.includes('onPointerMove'));assert.ok(chart.includes('points[i].day'));});
 
 test("P2 fundamental queue is opt-in and preserves P1 identity",async()=>{
   const ts=require("typescript"),os=require("node:os"),crypto=require("node:crypto");
@@ -715,4 +715,19 @@ test("P2 fundamental queue is opt-in and preserves P1 identity",async()=>{
     keys.forEach((k,i)=>{if(saved[i]===undefined)delete process.env[k];else process.env[k]=saved[i]});
     fs.rmSync(root,{recursive:true,force:true});
   }
+});
+
+test("investor-facing pages omit internal implementation descriptions but keep research disclosures",()=>{
+  const sw=read("components/strategy-switch.tsx"),result=read("components/backtest-research-results.tsx"),jobs=read("components/backtest-parameter-workspace.tsx"),center=read("app/data-center/page.tsx"),draft=read("components/strategy-draft.tsx");
+  assert.doesNotMatch(sw,/策略结果已随页面加载|切换策略无需重新请求|策略ID：/);
+  assert.match(sw,/刷新筛选结果/);
+  assert.match(sw,/router\.refresh\(\)/);
+  assert.doesNotMatch(result,/源摘要 SHA-256：|<pre[ >]/);
+  assert.match(result,/下载完整回测参数与来源记录/);
+  assert.match(result,/尚未完成正式认证/);
+  assert.match(result,/r\.limitations\.map/);
+  assert.doesNotMatch(jobs,/状态按实际回执更新|状态原因：\{j.error_code\}/);
+  assert.doesNotMatch(center,/不重新读取行情分区|最近数据库任务/);
+  assert.doesNotMatch(draft,/<textarea/);
+  assert.match(draft,/参数预览不会修改当前策略/);
 });

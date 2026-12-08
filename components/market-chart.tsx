@@ -22,8 +22,8 @@ async function readRangePart(code:string,part:HistoryRange,signal:AbortSignal,ki
   const data=await res.json();
   if(!res.ok)throw Error(part.from+" 至 "+part.to+"："+(data.error||"历史数据暂不可用"));
   const points=kind==="quotes"?data.bars:data.factors;
-  if(data.code!==code||data.range!=="custom"||data.from!==part.from||data.to!==part.to||!Array.isArray(points)||points.some(p=>typeof p?.day!=="string"||p.day<part.from||p.day>part.to))throw Error("历史期间响应异常");
-  if(kind==="quotes"&&(data.adjustment!=="unadjusted"||!data.coverage||typeof data.coverage.partial!=="boolean"))throw Error("历史行情覆盖信息异常");
+  if(data.code!==code||data.range!=="custom"||data.from!==part.from||data.to!==part.to||!Array.isArray(points)||points.some(p=>typeof p?.day!=="string"||p.day<part.from||p.day>part.to))throw Error("历史行情暂不可用");
+  if(kind==="quotes"&&(data.adjustment!=="unadjusted"||!data.coverage||typeof data.coverage.partial!=="boolean"))throw Error("历史行情暂不可用");
   return {bars:kind==="quotes"?points as MarketBar[]:[],factors:kind==="factors"?points as Factor[]:[],coverage:data.coverage as RangeCoverage|undefined};
 }
 
@@ -42,7 +42,6 @@ export default function MarketChart({code,name,marks=NO_MARKS}:Props){
   const [archive,setArchive]=useState<MarketBar[]>([]);
   const [recentRange,setRecentRange]=useState<{from:string;to:string}|null>(null);
   const [loading,setLoading]=useState(true);
-  const [progress,setProgress]=useState("");
   const [adjustment,setAdjustment]=useState<Adjustment>("unadjusted");
   const [factors,setFactors]=useState<{key:string;values:Factor[]}|null>(null);
   const [factorLoading,setFactorLoading]=useState(false);
@@ -64,13 +63,13 @@ export default function MarketChart({code,name,marks=NO_MARKS}:Props){
   useEffect(()=>{
     const controller=new AbortController();
     const chunks=source==="recent"?[]:historyChunks(range.from,range.to,TODAY);
-    setArchive([]);setRecentRange(null);setLoading(true);setError("");setProgress("");setCoverageNote("");
+    setArchive([]);setRecentRange(null);setLoading(true);setError("");setCoverageNote("");
     async function load(){
       if(source==="recent"){
         const res=await fetch("/api/quotes/"+encodeURIComponent(code)+"?range=recent",{signal:controller.signal});
         const data=await res.json();
         if(!res.ok)throw Error(data.error||"近期行情暂不可用");
-        if(data.code!==code||data.range!=="recent"||data.adjustment!=="unadjusted"||!Array.isArray(data.bars)||!data.coverage||typeof data.coverage.from!=="string"||typeof data.coverage.to!=="string"||data.coverage.archivedSessions>120||data.bars.length>120)throw Error("近期行情响应异常");
+        if(data.code!==code||data.range!=="recent"||data.adjustment!=="unadjusted"||!Array.isArray(data.bars)||!data.coverage||typeof data.coverage.from!=="string"||typeof data.coverage.to!=="string"||data.coverage.archivedSessions>120||data.bars.length>120)throw Error("近期行情暂不可用");
         if(!controller.signal.aborted){
           setArchive(mergeArchivedBars([data.bars]));
           setRecentRange({from:data.coverage.from,to:data.coverage.to});
@@ -90,7 +89,6 @@ export default function MarketChart({code,name,marks=NO_MARKS}:Props){
           if(c.latest>latest)latest=c.latest;
           if(c.partial)gaps.push(...c.missingMonths,...c.missingSessions);
         }
-        setProgress(all.length+"/"+chunks.length+" 批");
       }
       if(!controller.signal.aborted){
         setArchive(mergeArchivedBars(all));
@@ -113,7 +111,7 @@ export default function MarketChart({code,name,marks=NO_MARKS}:Props){
         const res=await fetch("/api/quotes/"+encodeURIComponent(code)+"/factors?range=recent&from="+encodeURIComponent(from)+"&to="+encodeURIComponent(to),{signal:controller.signal});
         const data=await res.json();
         if(!res.ok)throw Error(data.error||"近期复权因子暂不可用");
-        if(data.code!==code||data.range!=="recent"||data.from!==from||data.to!==to||!Array.isArray(data.factors))throw Error("近期复权响应异常");
+        if(data.code!==code||data.range!=="recent"||data.from!==from||data.to!==to||!Array.isArray(data.factors))throw Error("复权行情暂不可用");
         if(!controller.signal.aborted)setFactors({key:factorKey,values:data.factors as Factor[]});
         return;
       }
@@ -156,7 +154,7 @@ export default function MarketChart({code,name,marks=NO_MARKS}:Props){
         if(!part){note="可用归档历史不足";break;}
         const result=await readRangePart(code,part,controller.signal,"quotes");
         if(controller.signal.aborted)return;
-        if(result.coverage?.partial){note="部分预热行情未归档";break;}
+        if(result.coverage?.partial){note="部分历史行情不足";break;}
         if(adjustment!=="unadjusted"&&result.bars.length){
           const f=await readRangePart(code,part,controller.signal,"factors");
           if(controller.signal.aborted)return;
@@ -172,7 +170,7 @@ export default function MarketChart({code,name,marks=NO_MARKS}:Props){
       }
       if(!controller.signal.aborted)setWarmup({key:warmKey,bars:aggregateBars(history,period).slice(-lookback),note});
     }
-    load().catch(()=>{if(!controller.signal.aborted)setWarmup({key:warmKey,bars:[],note:"预热数据暂不可用"});}).finally(()=>{if(!controller.signal.aborted)setWarmLoading(false);});
+    load().catch(()=>{if(!controller.signal.aborted)setWarmup({key:warmKey,bars:[],note:"历史行情不足"});}).finally(()=>{if(!controller.signal.aborted)setWarmLoading(false);});
     return ()=>controller.abort();
   },[code,visibleFrom,period,lookback,adjustment,warmKey,loading,error,rawDaily,factorLoading,factorError,adjusted.error,factors,factorKey]);
   const busy=loading||factorLoading||(adjustment!=="unadjusted"&&factors?.key!==factorKey&&!factorError);
@@ -298,14 +296,14 @@ export default function MarketChart({code,name,marks=NO_MARKS}:Props){
       <button type="button" aria-pressed={showBoll} onClick={()=>setShowBoll(v=>!v)}>BOLL(20,2)</button><select aria-label="副图指标" value={indicator} onChange={e=>setIndicator(e.target.value as typeof indicator)}><option value="none">副图指标</option><option value="macd">MACD(12,26,9)</option><option value="rsi">RSI(14)</option><option value="kdj" disabled={!candles}>KDJ(9,3,3)</option></select>
       <button type="button" aria-pressed={showVolume&&hasVolume} disabled={!hasVolume} onClick={()=>setShowVolume(v=>!v)}>成交量</button>
     </div>
-    {!busy&&!displayError&&bars.length>0&&<>{warmLoading?<div className="chart-indicator-status" role="status">正在补充指标历史行情</div>:warmup?.key===warmKey&&warmup.note?<div className="chart-indicator-status" role="status">{warmup.note} · 部分指标可能不足</div>:((indicator!=="none"&&!lower.length)||(showBoll&&!bollData.length))?<div className="chart-indicator-status" role="status">当前周期历史记录不足，部分指标不可用</div>:null}</>}
+    {!busy&&!displayError&&bars.length>0&&<>{warmLoading?<div className="chart-indicator-status" role="status">正在计算技术指标</div>:warmup?.key===warmKey&&warmup.note?<div className="chart-indicator-status" role="status">{warmup.note} · 部分指标可能不足</div>:((indicator!=="none"&&!lower.length)||(showBoll&&!bollData.length))?<div className="chart-indicator-status" role="status">当前周期历史记录不足，部分指标不可用</div>:null}</>}
     <div className="chart-quote-strip" aria-label="光标对应行情">
       <strong>{shown?.day??"—"}</strong><span>开 {money(shown?.open)}</span><span>高 {money(shown?.high)}</span><span>低 {money(shown?.low)}</span><span>收 {money(shown?.close)}</span><span>量 {volume(shown?.volume)} 手</span>
     </div>
     {indicator!=="none"&&lower.length>0&&!busy&&!displayError&&<div className="chart-indicator-values" aria-label="光标对应技术指标"><strong>{indicator.toUpperCase()}</strong><span style={{color:"#D04A02"}}>{indicator==="macd"?"DIF":indicator==="kdj"?"K":"RSI"} {money(indicatorPoint?.a)}</span>{indicator!=="rsi"&&<span style={{color:"#5475AC"}}>{indicator==="macd"?"DEA":"D"} {money(indicatorPoint?.b)}</span>}{indicator!=="rsi"&&<span style={{color:indicator==="macd"?(indicatorPoint?.c??0)>=0?UP:DOWN:"#8C66A4"}}>{indicator==="macd"?"MACD":"J"} {money(indicatorPoint?.c)}</span>}</div>}
     <div className="chart-canvas-wrap">
       <div className="chart-canvas" ref={host} style={{visibility:busy||displayError||!bars.length||chartError?"hidden":"visible"}}/>
-      {(busy||displayError||!bars.length||chartError)&&<div className="chart-placeholder" role="status">{busy?<><span className="chart-spinner"/>{factorLoading?"正在读取复权因子":"正在读取历史行情"} {loading?progress:""}</>:displayError|| (chartError?"行情图暂不可用":"当前区间暂无行情")}</div>}
+      {(busy||displayError||!bars.length||chartError)&&<div className="chart-placeholder" role="status">{busy?<><span className="chart-spinner"/>{factorLoading?"正在读取复权因子":"正在读取历史行情"}</>:displayError|| (chartError?"行情图暂不可用":"当前区间暂无行情")}</div>}
     </div>
     <div className="chart-footer"><span>{source==="recent"?"最近120个交易日"+(recentRange?" · "+recentRange.from+" 至 "+recentRange.to:""):range.from+" 至 "+range.to} · {adjustment==="unadjusted"?"不复权":adjustment==="forward"?"前复权（区间末）":"后复权（区间首）"} · {daily.length} 个交易日{coverageNote?" · "+coverageNote:""}</span><a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts™ · © 2025 TradingView, Inc.</a></div>
   </section>;

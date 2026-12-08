@@ -13,7 +13,7 @@ const guides:Record<string,Guide>={
     title:"NCAV = 流动资产 − 全部负债",
     subtitle:"基于合并资产负债表计算资产折价。",
     steps:[
-      {title:"全量预计算及即时筛选",detail:"沪深主板全量估值；默认股价≤10元、PB≤1.2或PB缺失；股价及PB可自由调整或取消限制；剔除当前ST股票。"},
+      {title:"股票池与筛选范围",detail:"沪深主板全量估值；默认股价≤10元、PB≤1.2或PB缺失；股价及PB可自由调整或取消限制；剔除当前ST股票。"},
       {title:"净流动资产筛选",detail:"NCAV = 合并流动资产 − 合并全部负债；NCAV/总市值≥125%。银行、证券、保险及多元金融暂不纳入。"},
       {title:"保守资产压力测试",detail:"应收账款、存货及预付款分别折价20%、30%、50%，另考虑少数股东权益。"},
       {title:"经营及资产质量风险",detail:"独立标识经营现金流为负、持续亏损、高负债、应收或存货占比过高、陈旧财报及风险警示。"},
@@ -21,7 +21,7 @@ const guides:Record<string,Guide>={
     ],
   },
   ma_trend_research_v0:{
-    tag:"PRICE TREND / ENGINEERING RESEARCH",
+    tag:"PRICE TREND",
     title:"短期均线与长期均线趋势",
     subtitle:"MA20/MA50价格趋势研究。",
     steps:[
@@ -29,7 +29,7 @@ const guides:Record<string,Guide>={
       {title:"趋势识别",detail:"MA20高于MA50、收盘高于MA20、MA20高于五个市场交易日前。"},
       {title:"信号确认",detail:"前五日有一日高低价区间触及当日MA20±2%，当日收盘突破前日最高价；20日平均成交额至少5000万元。"},
       {title:"可成交性约束",detail:"交易条件包括停牌、涨跌停、T+1及交易成本。"},
-      {title:"验证和发布",detail:"样本内与样本外历史回测。"},
+      {title:"历史回测",detail:"样本内与样本外历史回测。"},
     ],
   },
   oversold_reversion_v0:{
@@ -70,7 +70,7 @@ export default function StrategyMethodology({strategy,technicalReady=false,quali
       <small>策略版本：{strategy.version}</small>
     </div></div>
     <section className="panel">
-      <div className="section-kicker">STRATEGY METHODOLOGY / {strategy.id}</div>
+      <div className="section-kicker">STRATEGY METHODOLOGY</div>
       <h2>{strategy.name} · 筛选步骤</h2>
       <div className="method-steps">{guide.steps.map((step,i)=>
         <div className="method-step" key={step.title}>

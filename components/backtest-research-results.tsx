@@ -38,15 +38,14 @@ export default function BacktestResearchResults({result:r}:{result:ResearchResul
       <div className="bt-kpi"><span><Wallet size={14}/>退市结算</span><strong>{num(m.delisting_settlements)} <small>笔</small></strong></div>
       <div className="bt-kpi"><span><Receipt size={14}/>交易费用</span><strong>{m.fees_paid==null?"—":m.fees_paid.toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2})}</strong><small>元</small></div>
     </div>
-    <details className="bt-result-evidence"><summary>实际运行参数、来源及限制</summary>
-      <p>初始资金：{num(r.initial_cash)} 元；请求区间：{r.start} — {r.end}</p>
-      <p style={{overflowWrap:"anywhere"}}>运行 ID：{r.run_id}<br/>源摘要 SHA-256：{r.source_summary_sha256}</p>
-      <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify({config:r.config,policy:r.policy??{},fee_periods:r.fee_periods,code_sha256:r.code_sha256},null,2)}</pre>
+    <details className="bt-result-evidence"><summary>回测参数与限制</summary>
+      <p>初始资金：{num(r.initial_cash)} 元；设定区间：{r.start} — {r.end}</p>
+      <a className="inline-link" download="backtest-research-details.json" href={"data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify({run_id:r.run_id,source_summary_sha256:r.source_summary_sha256,config:r.config,policy:r.policy??{},fee_periods:r.fee_periods,code_sha256:r.code_sha256},null,2))}>下载完整回测参数与来源记录</a>
       <ul>{r.limitations.map((x,i)=><li key={i}>{x}</li>)}</ul>
-      <p>过期估值记录：{num(m.stale_mark_count)}；阻断买入：{num(m.blocked_buys)}；阻断卖出尝试：{num(m.blocked_sell_attempts)}。</p>
+      <p>过期估值记录：{num(m.stale_mark_count)}；未能买入：{num(m.blocked_buys)}；未能卖出次数：{num(m.blocked_sell_attempts)}。</p>
     </details>
     <ResearchTabs label="回测结果" tabs={[
-      {id:"equity",label:"净值与基准",content:<><BacktestSeriesChart label="策略净值（初始资金=1）" kind="equity" points={r.equity.map(p=>({day:p.day,value:p.equity/r.initial_cash}))}/><div className="bt-chart-note"><Info size={14}/>未提供独立基准序列，不显示模拟基准或超额收益。</div></>},
+      {id:"equity",label:"净值与基准",content:<><BacktestSeriesChart label="策略净值（初始资金=1）" kind="equity" points={r.equity.map(p=>({day:p.day,value:p.equity/r.initial_cash}))}/><div className="bt-chart-note"><Info size={14}/>暂无基准收益及超额收益数据。</div></>},
       {id:"drawdown",label:"回撤",content:<BacktestSeriesChart label="日度回撤" kind="drawdown" points={r.equity.map(p=>({day:p.day,value:p.drawdown}))}/>},
       {id:"monthly",label:"月度收益",content:<MonthlyHeatmap months={r.monthly}/>},
       {id:"trades",label:"交易明细",content:<><p>普通平仓共 {r.trades.length} 笔，显示最近 {trades.length} 笔；退市结算不计入普通平仓明细。</p><Table headers={["股票","买入日","卖出日","数量","买入价","卖出价","净盈亏（元）","费用（元）","持仓日数"]} rows={trades.map(t=>[t.ts_code,t.entry_day,t.exit_day,t.shares,num(t.entry_price),num(t.exit_price),num(t.net_pnl),num(t.fees),t.held_sessions])}/></>},

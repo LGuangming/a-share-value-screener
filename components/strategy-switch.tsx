@@ -66,11 +66,11 @@ export default function StrategySwitch({
         <div>
           <div className="section-kicker">STRATEGY SELECTOR</div>
           <h2>{mode === "screen" ? "选股策略" : mode === "signals" ? "交易观察策略" : "筛选方法策略"}</h2>
-          <p>切换策略查看规则、参数和数据条件。</p>
+          
         </div>
         {!showSummary && <span className={`strategy-state strategy-state-${(isTechnicalId(selected.id)&&technicalReady||selected.id==="quality_momentum_v0"&&qualityReady)?"live":selected.status}`}>{isTechnicalId(selected.id)&&!technicalReady?"每日筛选待更新":selected.id==="quality_momentum_v0"?(qualityReady?"每日筛选运行中":"每日筛选待更新"):strategyStatusLabel[selected.status]}</span>}
       </div>
-      {mode!=="methodology"&&<div className="strategy-switch-footer"><span>策略结果已随页面加载，切换策略无需重新请求。</span><button type="button" className="tool-button" onClick={refreshResults} disabled={refreshing}><RefreshCw size={14}/>{refreshing?"更新中…":"刷新筛选结果"}</button></div>}
+      {mode!=="methodology"&&<div className="strategy-switch-footer"><button type="button" className="tool-button" onClick={refreshResults} disabled={refreshing}><RefreshCw size={14}/>{refreshing?"更新中…":"刷新筛选结果"}</button></div>}
       <div className="strategy-switch-picker"><StrategyPicker value={selectedId} onChange={chooseStrategy} label="选择研究策略" extraOptions={mode==="screen"?SUMMARY_OPTIONS:undefined}/></div>
       {!showSummary && <details className="strategy-context" key={selected.id}>
         <summary>策略参数与数据条件</summary>
@@ -98,7 +98,6 @@ export default function StrategySwitch({
         <Link href={`/strategies/${encodeURIComponent(selected.id)}`} className="inline-link">
           查看完整规则与参数 <ArrowUpRight size={14}/>
         </Link>
-        <span>策略ID：{selected.id}</span>
       </div>
         </div>
       </details>}
