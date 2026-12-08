@@ -77,6 +77,15 @@ class PlanTests(unittest.TestCase):
         preview["protected_image_ids"].remove(removed["id"])
         self.assertEqual(gc.plan(inventory, preview, journal, history, NOW)["review_only_count"], 0)
 
+    def test_missing_retained_pair_blocks_old_pair_review(self):
+        inventory, preview, journal, pairs = fixture()
+        missing = pairs[1]["images"]["worker"]["id"]
+        inventory["images"] = [r for r in inventory["images"] if r["id"] != missing]
+        preview["protected_image_ids"].remove(missing)
+        report = gc.plan(inventory, preview, journal, history, NOW)
+        self.assertFalse(report["gates"]["three_distinct_certified_pairs_local"])
+        self.assertEqual(report["review_only_count"], 0)
+
     def test_unknown_and_test_images_always_retained(self):
         inventory, preview, journal, _ = fixture()
         for i, kind in enumerate((None, "test-worker"), 5):
