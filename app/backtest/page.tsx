@@ -23,18 +23,18 @@ export default async function BacktestPage({searchParams}:{searchParams:Promise<
     <div className="page-top"><div>
       <div className="eyebrow">STRATEGY BACKTESTS</div>
       <h1>策略回测</h1>
-      <p className="page-lead">{parameterEnabled?"查看预计算研究及独立自定义回测结果；正式认证尚未开放。":"查看已发布的预计算研究结果；自定义任务及正式认证尚未开放。"}</p>
+      <p className="page-lead">{parameterEnabled?"查看历史研究回测及自定义回测结果。":"查看历史研究回测结果；自定义回测暂未开放。"}</p>
     </div><span className="date-tag"><Beaker size={16}/> {result?"研究版 · 未认证":"结果待发布"}</span></div>
     <div className="detail-grid backtest-workspace">
       <BacktestStrategyPanel initialId={active.id} researchAvailable={!!result} parameterEnabled={parameterEnabled} fundamentalEnabled={fundamentalQueueEnabled()}/>
       <section className="panel backtest-results-panel" key={active.id}>
-        {selectedJob?<><Link className="inline-link" href={"/backtest?strategy="+encodeURIComponent(active.id)}>返回预计算研究结果</Link>{custom?<><p>自定义任务结果 · 独立于默认研究结果</p><BacktestResearchResults result={custom}/></>:<div className="backtest-empty">本次任务结果暂不可用，不使用默认研究结果替代。</div>}</>:result?<BacktestResearchResults result={result}/>:<>
+        {selectedJob?<><Link className="inline-link" href={"/backtest?strategy="+encodeURIComponent(active.id)}>返回默认回测结果</Link>{custom?<><p>自定义回测结果</p><BacktestResearchResults result={custom}/></>:<div className="backtest-empty">本次回测结果暂不可用。</div>}</>:result?<BacktestResearchResults result={result}/>:<>
         <h2>回测绩效</h2>
         <div className="backtest-metrics">
           {["累计收益率","年化收益率","最大回撤","经济盈亏因子"].map(label=><div key={label}><span>{label}</span><strong>—</strong></div>)}
         </div>
         <ResearchTabs label="回测结果" tabs={[
-          {id:"equity",label:"净值与基准",content:<div className="backtest-empty"><Beaker size={24}/><strong>{unavailable?"研究结果暂不可用，等待重新验收。":"暂无已发布的历史回测绩效。"}</strong></div>},
+          {id:"equity",label:"净值与基准",content:<div className="backtest-empty"><Beaker size={24}/><strong>{unavailable?"研究结果暂不可用。":"暂无已发布的历史回测绩效。"}</strong></div>},
           {id:"drawdown",label:"回撤",content:<div className="backtest-empty">暂无回撤序列</div>},
           {id:"monthly",label:"月度收益",content:<div className="backtest-empty">暂无月度收益记录</div>},
           {id:"trades",label:"交易明细",content:<div className="backtest-empty">暂无成交记录</div>},

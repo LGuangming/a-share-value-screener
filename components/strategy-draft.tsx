@@ -25,7 +25,7 @@ export default function StrategyDraft({strategy}: {strategy: StrategyDefinition}
       await navigator.clipboard.writeText(config);
       setMessage("参数配置已复制。");
     } catch {
-      setMessage("复制失败，可选中下方文本自行复制。");
+      setMessage("复制失败，请重试。");
     }
   };
   return <div className="strategy-builder">
@@ -42,8 +42,7 @@ export default function StrategyDraft({strategy}: {strategy: StrategyDefinition}
         <small>可配置范围：{p.min}–{p.max}</small>
       </label>)}
     </div>
-    <p className="note">当前为参数预览。</p>
-    <textarea className="strategy-draft-json" aria-label="策略配置草稿JSON" readOnly rows={Math.max(6,strategy.parameters.length*2+5)} value={config}/>
+    <p className="note">参数预览不会修改当前策略。</p>
     <button type="button" className="filter-button" disabled={!valid} onClick={copy}>
       <Copy size={15}/> 复制参数
     </button>

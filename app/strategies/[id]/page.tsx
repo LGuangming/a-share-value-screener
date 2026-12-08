@@ -29,33 +29,31 @@ export default async function StrategyDetailPage({params}:Props) {
   return <main className="page-container">
     <Link className="back-link" href="/strategies"><ArrowLeft size={16}/> 返回策略中心</Link>
     <div className="page-top"><div>
-      <div className="eyebrow">STRATEGY DETAIL / VERSIONED DEFINITION</div>
+      <div className="eyebrow">STRATEGY DETAIL</div>
       <h1>{strategy.name}</h1>
       <p className="page-lead">{strategy.description}</p>
     </div><span className={`strategy-state strategy-state-${technical?.state==="ready"?"live":strategy.status}`}>{(isTechnicalId(id)||id==="quality_momentum_v0")&&technical?.state!=="ready"?"每日筛选待更新":strategyStatusLabel[strategy.status]}</span></div>
     <div className="detail-grid">
-      <section className="panel"><div className="section-kicker">IMPLEMENTATION STATUS</div>
+      <section className="panel"><div className="section-kicker">STRATEGY OVERVIEW</div>
         <h2>策略状态与适用范围</h2>
         <dl className="detail-list">
-          <div><dt>策略ID</dt><dd>{strategy.id}</dd></div>
           <div><dt>策略版本</dt><dd>{strategy.version}</dd></div>
           <div><dt>策略分类</dt><dd>{strategy.family}</dd></div>
           <div><dt>目标股票池</dt><dd className="strategy-wrap">{strategy.universe}</dd></div>
         </dl>
         <p className="note">{strategy.notes}</p>
       </section>
-      <section className="panel"><div className="section-kicker">DATA DEPENDENCIES</div>
+      <section className="panel"><div className="section-kicker">DATA REQUIREMENTS</div>
         <h2>数据条件</h2>
         <div className="strategy-data-list">{strategy.requirements.map(req=>
           <div key={req}><Database size={16}/><span>{requirementLabels[req]??req}</span></div>
         )}</div>
-        <p className="note"></p>
       </section>
     </div>
     <section className="panel">
-      <div className="panel-heading"><div><div className="section-kicker">PARAMETER DRAFT</div>
-        <h2>策略参数草稿</h2>
-        <p>调整并复制策略参数。</p>
+      <div className="panel-heading"><div><div className="section-kicker">STRATEGY PARAMETERS</div>
+        <h2>策略参数</h2>
+        <p></p>
       </div><ClipboardCheck size={18} className="muted"/></div>
       <StrategyDraft strategy={strategy}/>
     </section>

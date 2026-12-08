@@ -65,7 +65,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
     <StrategySwitch mode="screen" requestedId={query.strategy} preloaded={preloadStrategyResults(snapshot?.trade_date??null,technical,quality)} technicalReady={technical?.state==="ready" && technical.snapshot.trade_date===snapshot?.trade_date} qualityReady={quality?.state==="ready"&&quality.snapshot.trade_date===snapshot?.trade_date} summary={<StrategySummary groups={groups} day={snapshot?.trade_date??null}/>}>
       {!snapshot && <div className="panel notice-panel">
-        <Empty title="尚未取得每日筛选数据" detail={error || "请检查数据库和每日扫描任务。"} type="warning"/>
+        <Empty title="尚未取得每日筛选数据" detail="暂无可用数据，请稍后刷新。" type="warning"/>
       </div>}
       {snapshot && <div className="source-note"><Database size={15}/><span>
         数据截止 {snapshot.trade_date} · 已取得行情 {snapshot.metrics.quoted_stocks ?? "—"} 只 /
