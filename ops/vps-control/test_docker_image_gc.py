@@ -78,5 +78,56 @@ class DockerMetadataTests(unittest.TestCase):
             MODULE["parse_image"]({"Id": "sha256:" + "a"*64,
                                    "RepoTags": "not a list"})
 
+class HistoryPreviewTests(unittest.TestCase):
+    def fixture(self):
+        rows = [img(1, [prefix + "web@sha256:" + "a"*64]),
+                img(2, [prefix + "worker@sha256:" + "b"*64]),
+                img(3, [prefix + "web@sha256:" + "c"*64]),
+                img(4, [prefix + "worker@sha256:" + "d"*64])]
+        for i, row in enumerate(rows):
+            row["revision"] = ("a" if i < 2 else "b") * 40
+        report = {"images": rows, "captured_unix": 1, "blockers": [],
+                  "configured": {role: {"id": row["id"], "ref": row["refs"][0]}
+                                 for role, row in zip(("web", "worker"), rows)}}
+        receipt = {"complete": True, "revision": "a"*40,
+                   "deployment_authorized": False,
+                   "web_image": rows[0]["refs"][0], "worker_image": rows[1]["refs"][0]}
+        return report, receipt, rows
+
+    def test_current_and_rollback_protected_without_success_claim(self):
+        report, receipt, rows = self.fixture()
+        preview = MODULE["history_preview"](report, receipt,
+            [(".env.rollback-test", [r["refs"][0] for r in rows[2:]])])
+        self.assertTrue(preview["current"]["release_receipt_matches"])
+        self.assertFalse(preview["current"]["deployment_authorized"])
+        self.assertFalse(preview["current"]["successful_deploy_certified"])
+        self.assertTrue(preview["rollback_records"][0]["pair"]["local_pair_verified"])
+        self.assertFalse(preview["rollback_records"][0]["successful_deploy_certified"])
+        self.assertEqual(len(preview["protected_image_ids"]), 4)
+        self.assertFalse(preview["apply_enabled"])
+
+    def test_partial_and_missing_rollback_kept_uncertified(self):
+        report, receipt, rows = self.fixture()
+        preview = MODULE["history_preview"](report, receipt, [
+            ("partial", [rows[2]["refs"][0]]),
+            ("absent", [prefix + "web@sha256:" + "e"*64,
+                        prefix + "worker@sha256:" + "f"*64])])
+        self.assertIsNone(preview["rollback_records"][0]["pair"])
+        self.assertFalse(preview["rollback_records"][1]["pair"]["local_pair_verified"])
+        self.assertIn(rows[2]["id"], preview["protected_image_ids"])
+
+    def test_current_revision_mismatch_blocks(self):
+        report, receipt, rows = self.fixture()
+        rows[1]["revision"] = "c"*40
+        with self.assertRaises(ValueError):
+            MODULE["history_preview"](report, receipt, [])
+
+    def test_receipt_mismatch_not_certified(self):
+        report, receipt, rows = self.fixture()
+        receipt["web_image"] = rows[2]["refs"][0]
+        preview = MODULE["history_preview"](report, receipt, [])
+        self.assertFalse(preview["current"]["release_receipt_matches"])
+        self.assertFalse(preview["current"]["successful_deploy_certified"])
+
 if __name__ == "__main__":
     unittest.main()
