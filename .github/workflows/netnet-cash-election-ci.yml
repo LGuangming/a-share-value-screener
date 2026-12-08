@@ -15,4 +15,5 @@ jobs:
           python-version: '3.11'
       - run: python -m py_compile ops/research/audit-netnet-000666-cash-election.py
       - run: python -m py_compile ops/research/run-netnet-cash-election-scenario.py backend/value_screener/netnet_cash_election_scenario.py
+      - run: python -m py_compile ops/research/run-quality-exposure-sensitivity.py
       - run: python -m compileall -q backend/value_screener
