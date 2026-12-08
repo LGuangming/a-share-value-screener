@@ -22,6 +22,7 @@ REPOS.update({PREFIX + role + "-test-pr28": "test-" + role
 ID = re.compile(r"sha256:[a-f0-9]{64}")
 REV = re.compile(r"[a-f0-9]{40}")
 STAGE = "startup"
+CURRENT_IMAGE = None
 
 
 def stage(name):
@@ -43,8 +44,11 @@ def blocked_report(exc):
         reason = "validation_or_format_failed"
     else:
         reason = "unexpected_error"
-    return {"status": "DC10_IMAGE_GC_PREFLIGHT_BLOCKED",
-            "stage": STAGE, "reason": reason, "apply_enabled": False}
+    report = {"status": "DC10_IMAGE_GC_PREFLIGHT_BLOCKED",
+              "stage": STAGE, "reason": reason, "apply_enabled": False}
+    if CURRENT_IMAGE is not None:
+        report["image_id"] = CURRENT_IMAGE
+    return report
 
 
 def require_id(value):
@@ -105,15 +109,65 @@ def trusted(path):
             raise ValueError("untrusted local path")
 
 
-def inspect_image(ref):
-    fmt = ('{{json .Id}}\t{{json .RepoTags}}\t{{json .RepoDigests}}'
-           '\t{{json .Created}}\t{{json (index .Config.Labels "org.opencontainers.image.revision")}}')
-    fields = [json.loads(value) for value in run(
-        ["image", "inspect", "--format", fmt, ref]).split("\t")]
-    image_id, tags, digests, created, revision = fields
-    return {"id": require_id(image_id), "refs": (tags or []) + (digests or []),
+def listing_id(value):
+    # Different Docker image stores can display a bare full digest.
+    if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value):
+        value = "sha256:" + value
+    return require_id(value)
+
+
+def parse_image(doc):
+    if not isinstance(doc, dict):
+        raise ValueError("invalid image object")
+    refs = []
+    for key in ("RepoTags", "RepoDigests"):
+        values = doc.get(key)
+        if values is None:
+            continue
+        if not isinstance(values, list) or any(
+                not isinstance(v, str) or not v for v in values):
+            raise ValueError("invalid image aliases")
+        refs.extend(values)
+    config = doc.get("Config")
+    if config is None:
+        config = {}
+    if not isinstance(config, dict):
+        raise ValueError("invalid image config")
+    labels = config.get("Labels")
+    if labels is None:
+        labels = {}
+    if not isinstance(labels, dict):
+        raise ValueError("invalid image labels")
+    revision = labels.get("org.opencontainers.image.revision")
+    created = doc.get("Created")
+    if created is not None and not isinstance(created, str):
+        raise ValueError("invalid image creation time")
+    return {"id": require_id(doc.get("Id")), "refs": refs,
             "created": created,
             "revision": revision if isinstance(revision, str) and REV.fullmatch(revision) else None}
+
+
+def inspect_image(ref):
+    # Parse the native JSON object in memory. Avoid Go template lookups on
+    # optional Config/Labels fields. Never print the unfiltered inspect object.
+    docs = json.loads(run(["image", "inspect", ref]))
+    if not isinstance(docs, list) or len(docs) != 1:
+        raise ValueError("unexpected inspect result")
+    return parse_image(docs[0])
+
+
+def enumerate_images(refs):
+    global CURRENT_IMAGE
+    images = []
+    for ref in refs:
+        stage("image_inventory_identifier")
+        CURRENT_IMAGE = None
+        image_id = listing_id(ref)
+        CURRENT_IMAGE = image_id
+        stage("image_inventory_inspect")
+        images.append(inspect_image(image_id))
+    CURRENT_IMAGE = None
+    return images
 
 
 def inventory():
@@ -149,10 +203,18 @@ def inventory():
         container_ids.add(require_id(run(["container", "inspect", "--format", "{{.Image}}", cid])))
     stage("image_inventory_list")
     refs = sorted(set(run(["image", "ls", "-aq", "--no-trunc"]).splitlines()))
-    stage("image_inventory_inspect")
-    images = [inspect_image(require_id(ref)) for ref in refs]
+    images = enumerate_images(refs)
     # Resolve aliases to canonical IDs and deduplicate.
-    unique = {image["id"]: image for image in images}
+    unique = {}
+    for image in images:
+        image_id = image["id"]
+        if image_id in unique:
+            prior = unique[image_id]
+            if (prior["created"], prior["revision"]) != (image["created"], image["revision"]):
+                raise ValueError("inconsistent image metadata")
+            prior["refs"] = sorted(set(prior["refs"]) | set(image["refs"]))
+        else:
+            unique[image_id] = image
     configured_ids = {image["id"] for image in configured.values()}
     stage("inventory_consistency")
     if not (container_ids | configured_ids) <= set(unique):
