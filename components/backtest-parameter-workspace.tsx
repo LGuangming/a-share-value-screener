@@ -2,14 +2,14 @@
 import {useCallback,useEffect,useState} from "react";
 import Link from "next/link";
 import {ChevronDown} from "lucide-react";
-import {validateParameterRequest,type ParameterRequest} from "@/lib/backtest-parameter-contract";
+import {validateParameterRequest,isFundamentalStrategy,type ParameterRequest} from "@/lib/backtest-parameter-contract";
 type Job={job_id:string;state:"queued"|"running"|"completed"|"failed"|"interrupted";parameters:ParameterRequest;submitted_at:string;error_code?:string};
 const labels={queued:"排队中",running:"回测执行中",completed:"已完成",failed:"失败",interrupted:"已中断"};
 const api="/api/backtest/jobs";
 const errors:Record<string,string>={QUEUE_FULL:"任务队列已满",QUEUE_HISTORY_FULL:"历史任务已达上限，请联系管理员",QUEUE_BUSY:"正在提交其他任务，请重试",QUEUE_DISABLED:"自定义回测尚未开放",UNAUTHORIZED:"登录已失效，请重新登录",INVALID_PARAMETERS:"参数无效",QUEUE_UNAVAILABLE:"回测队列暂不可用"};
 export default function BacktestParameterWorkspace({strategyId}:{strategyId:ParameterRequest["strategy_id"]}){
-  const reversal=strategyId==="oversold_reversion_v0";
-  const [cash,setCash]=useState("100000"),[holding,setHolding]=useState("10"),[positions,setPositions]=useState("5"),[cap,setCap]=useState(reversal?"40":"100"),[stop,setStop]=useState(reversal?"none":"5"),[density,setDensity]=useState("10");
+  const reversal=strategyId==="oversold_reversion_v0",fundamental=isFundamentalStrategy(strategyId);
+  const [cash,setCash]=useState("100000"),[holding,setHolding]=useState(fundamental?"20":"10"),[positions,setPositions]=useState("5"),[cap,setCap]=useState(reversal?"40":"100"),[stop,setStop]=useState(reversal||fundamental?"none":"5"),[density,setDensity]=useState("10");
   const [jobs,setJobs]=useState<Job[]>([]),[error,setError]=useState(""),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[notice,setNotice]=useState("");
   let params:ParameterRequest|null=null;
   try{params=validateParameterRequest({strategy_id:strategyId,initial_cash:Number(cash),holding_sessions:Number(holding),max_positions:Number(positions),exposure_cap_percent:Number(cap),stop_loss_percent:stop==="none"?null:Number(stop),min_reversal_signals:!reversal||density==="none"?null:Number(density)});}catch{}
@@ -41,7 +41,7 @@ export default function BacktestParameterWorkspace({strategyId}:{strategyId:Para
   }
   return <div className="backtest-config">
     <h3>自定义组合参数 · 研究版</h3>
-    <p>固定历史证据区间（2020–2025），沿用原始信号及历史费用假设。暂不支持修改日期、信号阈值或费用。仓位限制适用于买入时，不是强制再平衡上限。</p>
+    <p>固定历史证据区间（2020–2025），沿用原始信号及历史费用假设。暂不支持修改日期、信号阈值或费用。仓位限制适用于买入时，不是强制再平衡上限。{fundamental?"基本面信号固定每20个交易日生成，持仓周期独立。退市现金选择权仅采用已记录的研究假设。":""}</p>
     <label>初始资金（元）<input type="number" min="10000" max="10000000" step="1" value={cash} onChange={e=>setCash(e.target.value)}/></label>
     <label>持仓周期（交易日）<input type="number" min="5" max="20" step="1" value={holding} onChange={e=>setHolding(e.target.value)}/></label>
     <label>最大持仓数<input type="number" min="1" max="10" step="1" value={positions} onChange={e=>setPositions(e.target.value)}/></label>

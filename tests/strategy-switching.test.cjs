@@ -684,3 +684,35 @@ test("P1 queue is disabled by default, deduplicates requests and enforces pendin
 test("shared strategy picker preserves keyboard and parameter dropdown controls",()=>{const p=read("components/backtest-strategy-panel.tsx"),s=read("components/strategy-picker.tsx"),w=read("components/backtest-parameter-workspace.tsx"),c=read("app/theme-orange.css");assert.ok(p.includes("<StrategyPicker"));assert.ok(s.includes("options=strategies"));assert.ok(s.includes("groupStrategyOptions(all,query)"));assert.ok(s.includes('aria-pressed={option.id===value}'));assert.ok(s.includes('aria-expanded={open&&!disabled}'));assert.ok(s.includes('onKeyDown={navigate}'));assert.ok(s.includes('useDismissOnOutside'));assert.ok(s.includes('if(next!==value)onChange(next)'));assert.doesNotMatch(p,/<select/);assert.match(w,/backtest-select-shell/);assert.match(c,/\.backtest-select-shell:focus-within/);assert.match(c,/appearance:none/);});
 test("strategy picker automatically groups and searches new catalog entries without a fixed ID list",()=>{const ts=require("typescript"),m={exports:{}};new Function("module","exports",ts.transpileModule(read("lib/strategy-picker.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(m,m.exports);const group=m.exports.groupStrategyOptions;const items=[...JSON.parse(read("strategies/catalog.json")),...Array.from({length:50},(_,i)=>({id:"future_"+i,name:"新策略 "+i,family:"组合策略",description:"动态配置"})),{id:"unknown",name:"未分类策略",family:""}];assert.equal(group(items,"").flatMap(g=>g.options).length,items.length);assert.equal(group(items,"组合策略")[0].options.length,50);assert.equal(group(items,"FUTURE_49 动态")[0].options[0].id,"future_49");assert.equal(group(items,"其他策略")[0].options[0].id,"unknown");assert.equal(group(items,"not-found").length,0);assert.equal(group(items,"ma20/50")[0].options[0].id,"ma_trend_research_v0");});
 test("backtest dashboard uses published values and real dates without simulated benchmark",()=>{const p=read("components/backtest-research-results.tsx"),chart=read("components/backtest-series-chart.tsx");for(const key of ["total_return","annualized_return","max_drawdown","economic_profit_factor","economic_win_rate","sharpe_zero_rf","closed_trades","delisting_settlements","fees_paid"])assert.ok(p.includes("m."+key));assert.ok(p.includes('day:p.day,value:p.equity/r.initial_cash'));assert.ok(p.includes('day:p.day,value:p.drawdown'));assert.ok(p.includes('未提供独立基准序列'));assert.ok(p.includes('未认证'));assert.ok(p.includes('v==null?"bt-heat-missing"'));assert.ok(chart.includes('onKeyDown'));assert.ok(chart.includes('onPointerMove'));assert.ok(chart.includes('points[i].day'));});
+
+test("P2 fundamental queue is opt-in and preserves P1 identity",async()=>{
+  const ts=require("typescript"),os=require("node:os"),crypto=require("node:crypto");
+  const m={exports:{}},contract=loadV4Module("lib/backtest-parameter-contract.ts");
+  new Function("module","exports","require",ts.transpileModule(read("lib/backtest-parameter-queue.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(m,m.exports,(id)=>id==="server-only"?{}:id==="./backtest-parameter-contract"?contract:require(id));
+  const q=m.exports,root=fs.mkdtempSync(path.join(os.tmpdir(),"ashare-p2-test-"));
+  const keys=["BACKTEST_PARAMETER_QUEUE_ENABLED","BACKTEST_PARAMETER_QUEUE_ROOT","BACKTEST_FUNDAMENTAL_QUEUE_ENABLED"];
+  const saved=keys.map(k=>process.env[k]);
+  const p={strategy_id:"oversold_reversion_v0",initial_cash:100000,holding_sessions:10,max_positions:5,exposure_cap_percent:40,stop_loss_percent:null,min_reversal_signals:10};
+  const f={...p,strategy_id:"quality_momentum_v0",min_reversal_signals:null};
+  try{
+    process.env[keys[0]]="1";process.env[keys[1]]=root;delete process.env[keys[2]];
+    fs.mkdirSync(path.join(root,"requests"));fs.mkdirSync(path.join(root,"statuses"));
+    const a=await q.submitJob(p);
+    assert.equal(a.job_id,crypto.createHash("sha256").update(JSON.stringify(["ashare-backtest-parameter-v1","bt05_fixed_evidence_2020_2025","1ef512f0113f7e8e5cbbc72c0d2b077e827819ea",p])).digest("hex"));
+    await assert.rejects(q.submitJob(f),/QUEUE_DISABLED/);
+    process.env[keys[2]]="1";
+    const b=await q.submitJob(f);
+    assert.notEqual(a.job_id,b.job_id);
+    assert.equal((await q.submitJob(f)).reused,true);
+    assert.equal((await q.listJobs()).length,2);
+    const record=JSON.parse(fs.readFileSync(path.join(root,"requests",b.job_id+".json"),"utf8"));
+    assert.equal(record.profile,contract.FUNDAMENTAL_PROFILE);
+    assert.equal(record.engine_revision,contract.FUNDAMENTAL_ENGINE_REVISION);
+    delete process.env[keys[2]];
+    assert.equal((await q.getJob(b.job_id)).parameters.strategy_id,"quality_momentum_v0");
+    assert.equal((await q.getJob(a.job_id)).parameters.strategy_id,"oversold_reversion_v0");
+  }finally{
+    keys.forEach((k,i)=>{if(saved[i]===undefined)delete process.env[k];else process.env[k]=saved[i]});
+    fs.rmSync(root,{recursive:true,force:true});
+  }
+});

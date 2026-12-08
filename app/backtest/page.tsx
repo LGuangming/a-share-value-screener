@@ -4,7 +4,7 @@ import { Beaker } from "lucide-react";
 import { findStrategy, strategies } from "@/lib/strategies";
 import { readResearchResult } from "@/lib/backtest-publication";
 import Link from "next/link";
-import {queueEnabled} from "@/lib/backtest-parameter-queue";
+import {queueEnabled,fundamentalQueueEnabled} from "@/lib/backtest-parameter-queue";
 import {readParameterResult} from "@/lib/backtest-parameter-result";
 import BacktestResearchResults from "@/components/backtest-research-results";
 
@@ -26,7 +26,7 @@ export default async function BacktestPage({searchParams}:{searchParams:Promise<
       <p className="page-lead">{parameterEnabled?"查看预计算研究及独立自定义回测结果；正式认证尚未开放。":"查看已发布的预计算研究结果；自定义任务及正式认证尚未开放。"}</p>
     </div><span className="date-tag"><Beaker size={16}/> {result?"研究版 · 未认证":"结果待发布"}</span></div>
     <div className="detail-grid backtest-workspace">
-      <BacktestStrategyPanel initialId={active.id} researchAvailable={!!result} parameterEnabled={parameterEnabled}/>
+      <BacktestStrategyPanel initialId={active.id} researchAvailable={!!result} parameterEnabled={parameterEnabled} fundamentalEnabled={fundamentalQueueEnabled()}/>
       <section className="panel backtest-results-panel" key={active.id}>
         {selectedJob?<><Link className="inline-link" href={"/backtest?strategy="+encodeURIComponent(active.id)}>返回预计算研究结果</Link>{custom?<><p>自定义任务结果 · 独立于默认研究结果</p><BacktestResearchResults result={custom}/></>:<div className="backtest-empty">本次任务结果暂不可用，不使用默认研究结果替代。</div>}</>:result?<BacktestResearchResults result={result}/>:<>
         <h2>回测绩效</h2>

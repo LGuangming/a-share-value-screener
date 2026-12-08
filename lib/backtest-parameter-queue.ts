@@ -3,7 +3,7 @@ import {createHash} from "node:crypto";
 import {constants} from "node:fs";
 import {open,realpath,readdir,mkdir,rmdir,link,unlink} from "node:fs/promises";
 import {join,isAbsolute} from "node:path";
-import {PARAMETER_ENGINE_REVISION,PARAMETER_PROFILE,PARAMETER_SCHEMA,validateParameterRequest,workerArguments,type ParameterRequest} from "./backtest-parameter-contract";
+import {engineIdentity,isFundamentalStrategy,PARAMETER_SCHEMA,validateParameterRequest,workerArguments,type ParameterRequest} from "./backtest-parameter-contract";
 const MAX_REQUEST=4096,MAX_HISTORY=100,MAX_PENDING=2;
 const ID=/^[a-f0-9]{64}$/;
 export type RequestRecord={schema:string;profile:string;engine_revision:string;job_id:string;parameters:ParameterRequest;args:string[];submitted_at:string;formal_backtest_ready:false};
@@ -11,6 +11,7 @@ export type JobStatus={job_id:string;state:"queued"|"running"|"completed"|"faile
 export class QueueError extends Error{constructor(public code:string){super(code);}}
 function fail(code:string):never{throw new QueueError(code);}
 export function queueEnabled():boolean{return process.env.BACKTEST_PARAMETER_QUEUE_ENABLED==="1"&&!!process.env.BACKTEST_PARAMETER_QUEUE_ROOT;}
+export function fundamentalQueueEnabled(){return queueEnabled()&&process.env.BACKTEST_FUNDAMENTAL_QUEUE_ENABLED==="1";}
 async function dirs(){
   if(!queueEnabled())fail("QUEUE_DISABLED");
   const root=process.env.BACKTEST_PARAMETER_QUEUE_ROOT!;
@@ -19,7 +20,7 @@ async function dirs(){
   for(const p of [requests,statuses])if(await realpath(p)!==p)fail("QUEUE_UNAVAILABLE");
   return {requests,statuses};
 }
-function jobId(p:ParameterRequest){return createHash("sha256").update(JSON.stringify([PARAMETER_SCHEMA,PARAMETER_PROFILE,PARAMETER_ENGINE_REVISION,p])).digest("hex");}
+function jobId(p:ParameterRequest){return createHash("sha256").update(JSON.stringify([PARAMETER_SCHEMA,engineIdentity(p.strategy_id).profile,engineIdentity(p.strategy_id).engine_revision,p])).digest("hex");}
 async function readBounded(path:string,max=MAX_REQUEST){
   if(await realpath(path)!==path)fail("QUEUE_INVALID_RECORD");
   const f=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
@@ -38,7 +39,7 @@ async function requestAt(requests:string,id:string):Promise<RequestRecord|null>{
     const d=await readBounded(join(requests,id+".json"));
     const p=validateParameterRequest(d.parameters);
     if(typeof d.submitted_at!=="string"||!Number.isFinite(Date.parse(d.submitted_at)))fail("QUEUE_INVALID_RECORD");
-    if(d.schema!==PARAMETER_SCHEMA||d.profile!==PARAMETER_PROFILE||d.engine_revision!==PARAMETER_ENGINE_REVISION||d.job_id!==id||d.formal_backtest_ready!==false||jobId(p)!==id||JSON.stringify(d.args)!==JSON.stringify(workerArguments(p)))fail("QUEUE_INVALID_RECORD");
+    if(d.schema!==PARAMETER_SCHEMA||d.profile!==engineIdentity(p.strategy_id).profile||d.engine_revision!==engineIdentity(p.strategy_id).engine_revision||d.job_id!==id||d.formal_backtest_ready!==false||jobId(p)!==id||JSON.stringify(d.args)!==JSON.stringify(workerArguments(p)))fail("QUEUE_INVALID_RECORD");
     return {...d,parameters:p} as RequestRecord;
   }catch(e){if(missing(e))return null;throw e;}
 }
@@ -60,6 +61,7 @@ export async function getJob(id:string){
 }
 export async function submitJob(input:unknown){
   const p=validateParameterRequest(input),id=jobId(p),{requests,statuses}=await dirs();
+  if(isFundamentalStrategy(p.strategy_id)&&!fundamentalQueueEnabled())fail("QUEUE_DISABLED");
   const guard=join(requests,".admission-lock");
   try{await mkdir(guard,{mode:0o700});}catch(e){if((e as NodeJS.ErrnoException).code==="EEXIST")fail("QUEUE_BUSY");throw e;}
   try{
@@ -72,7 +74,7 @@ export async function submitJob(input:unknown){
       if(s.state==="queued"||s.state==="running")active++;
     }
     if(active>=MAX_PENDING)fail("QUEUE_FULL");
-    const rec:RequestRecord={schema:PARAMETER_SCHEMA,profile:PARAMETER_PROFILE,engine_revision:PARAMETER_ENGINE_REVISION,job_id:id,parameters:p,args:workerArguments(p),submitted_at:new Date().toISOString(),formal_backtest_ready:false};
+    const rec:RequestRecord={schema:PARAMETER_SCHEMA,...engineIdentity(p.strategy_id),job_id:id,parameters:p,args:workerArguments(p),submitted_at:new Date().toISOString(),formal_backtest_ready:false};
     const temp=join(guard,"request.json"),target=join(requests,id+".json");
     const f=await open(temp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o640);
     try{await f.writeFile(JSON.stringify(rec)+"\n");await f.sync();}finally{await f.close();}

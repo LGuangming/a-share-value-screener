@@ -19,6 +19,12 @@ SCHEMA="ashare-backtest-parameter-v1"
 PROFILE="bt05_fixed_evidence_2020_2025"
 REVISION="1ef512f0113f7e8e5cbbc72c0d2b077e827819ea"
 ENTRY="ops/research/run-backtest-parameter-v1.py"
+FUND_REVISION="13deb654fec8581f26d4fdf84cff0fd450656601"
+FUND_PROFILE="fundamental_fixed_evidence_2020_2025_v2"
+FUND_ENTRY="ops/research/run-backtest-parameter-v2.py"
+FUND={"netnet_v1":"NETNET","quality_momentum_v0":"QUALITY"}
+def engine_identity(p):
+    return (FUND_PROFILE,FUND_REVISION) if p["strategy_id"] in FUND else (PROFILE,REVISION)
 TREND="ma_trend_research_v0"
 REVERSAL="oversold_reversion_v0"
 FIELDS=("strategy_id","initial_cash","holding_sessions","max_positions","exposure_cap_percent","stop_loss_percent","min_reversal_signals")
@@ -39,7 +45,7 @@ def integer(v,lo,hi):
 
 def validate(p):
     require(type(p) is dict and set(p)==set(FIELDS),"FIELDS")
-    require(p["strategy_id"] in (TREND,REVERSAL),"STRATEGY")
+    require(p["strategy_id"] in (TREND,REVERSAL,*FUND),"STRATEGY")
     require(integer(p["initial_cash"],10000,10000000) and integer(p["holding_sessions"],5,20)
             and integer(p["max_positions"],1,10),"RANGE")
     cap,stop,density=(p[k] for k in FIELDS[4:])
@@ -52,7 +58,7 @@ def arguments(p):
     return ["run",*[str(p[k]) if p[k] is not None else "none" for k in FIELDS]]
 
 def job_id(p):
-    return identity([SCHEMA,PROFILE,REVISION,p])
+    return identity([SCHEMA,*engine_identity(p),p])
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -70,7 +76,7 @@ def request(path):
     d=read_json(path)
     require(type(d) is dict and set(d)=={"schema","profile","engine_revision","job_id","parameters","args","submitted_at","formal_backtest_ready"},"REQUEST_FIELDS")
     p=validate(d["parameters"]);i=job_id(p)
-    require(d["schema"]==SCHEMA and d["profile"]==PROFILE and d["engine_revision"]==REVISION
+    require(d["schema"]==SCHEMA and (d["profile"],d["engine_revision"])==engine_identity(p)
             and d["job_id"]==i==path.stem and d["args"]==arguments(p) and d["formal_backtest_ready"] is False,"REQUEST_IDENTITY")
     require(type(d["submitted_at"]) is str and len(d["submitted_at"])<=40,"TIMESTAMP")
     require(datetime.fromisoformat(d["submitted_at"].replace("Z","+00:00")).tzinfo is not None,"TIMESTAMP")
@@ -102,7 +108,7 @@ def publish(path,i,state,**fields):
         Path(name).unlink(missing_ok=True)
 
 def expected_params(p):
-    return {"strategy":"REVERSAL" if p["strategy_id"]==REVERSAL else "TREND","initial_cash":p["initial_cash"],
+    return {"strategy":FUND.get(p["strategy_id"],"REVERSAL" if p["strategy_id"]==REVERSAL else "TREND"),"initial_cash":p["initial_cash"],
             "holding_sessions":p["holding_sessions"],"max_positions":p["max_positions"],
             "exposure_cap":p["exposure_cap_percent"]/100,
             "stop_loss_rate":None if p["stop_loss_percent"] is None else p["stop_loss_percent"]/100,
@@ -117,17 +123,22 @@ def verify_report(out,p):
     require(set(("total_return","annualized_return","max_drawdown","closed_trades"))<=set(d["metrics"]),"REPORT_METRICS")
     return d["run_id"]
 
-def execute(engine,python,research,out,p):
+def execute(engine,python,research,out,p,fundamental_engine=None):
+    fundamental=p["strategy_id"] in FUND
+    if fundamental:
+        require(fundamental_engine is not None,"FUNDAMENTAL_ENGINE_DISABLED")
+        engine=fundamental_engine
+    entry=FUND_ENTRY if fundamental else ENTRY
     env={"PATH":"/usr/bin:/bin","ASHARE_SOURCE_ROOT":str(engine),"ASHARE_JOB_OUTPUT":str(out),
          "ASHARE_RESEARCH_INPUT":str(research),"HOME":str(out),"TMPDIR":str(out),"LANG":"C.UTF-8"}
     # No browser-provided executable, environment, path or shell.
-    subprocess.run([str(python),"-I","-B",str(engine/ENTRY),*arguments(p)],
+    subprocess.run([str(python),"-I","-B",str(engine/entry),*arguments(p)],
                    cwd=out,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL,timeout=1800,check=True)
 
 def project(out,p,i,rid,target):
     # Same reviewed P0 normalizer, applied to one explicitly selected completed run.
-    spec=importlib.util.spec_from_file_location("publication",Path(__file__).with_name("export-backtest-research.py"))
+    spec=importlib.util.spec_from_file_location("publication",Path(__file__).with_name("export-fundamental-backtest-research.py" if p["strategy_id"] in FUND else "export-backtest-research.py"))
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
     r=mod.export_run(out/"portfolio")[p["strategy_id"]]
     require(r["run_id"]==rid and r["sessions"]==1338,"PROJECTION_IDENTITY")
@@ -193,11 +204,14 @@ def consume(root,engine,python,research,runner=execute,projector=project,storage
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("root","engine","python","research"):p.add_argument("--"+k,type=Path,required=True)
+    p.add_argument("--fundamental-engine",type=Path)
     a=p.parse_args()
     # Administrative configuration only. Never expose these arguments through HTTP.
     require(os.geteuid()!=0,"RUN_AS_UNPRIVILEGED_USER")
     root=safe_dir(a.root);engine=safe_dir(a.engine);research=safe_dir(a.research)
     require(a.python.is_absolute() and a.python.is_file() and (engine/ENTRY).is_file(),"RUNTIME")
-    print(consume(root,engine,a.python,research,storage_guard=True))
+    fund=safe_dir(a.fundamental_engine) if a.fundamental_engine else None
+    if fund:require((fund/FUND_ENTRY).is_file(),"FUNDAMENTAL_RUNTIME")
+    print(consume(root,engine,a.python,research,runner=lambda e,py,re,o,p:execute(e,py,re,o,p,fund),storage_guard=True))
 
 if __name__=="__main__":main()
