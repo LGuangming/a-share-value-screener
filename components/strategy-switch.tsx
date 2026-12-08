@@ -110,7 +110,7 @@ export default function StrategySwitch({
       <div className="strategy-switch-top">
         <div>
           <div className="section-kicker">STRATEGY SELECTOR</div>
-          <h2>{mode === "screen" ? "选股策略" : mode === "signals" ? "交易观察策略" : "筛选方法策略"}</h2>
+          <h2>{mode === "signals" ? "交易观察策略" : "筛选方法策略"}</h2>
           
         </div>
         {strategyState}
