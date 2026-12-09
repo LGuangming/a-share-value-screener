@@ -20,7 +20,7 @@ async function dirs(){
   for(const p of [requests,statuses])if(await realpath(p)!==p)fail("QUEUE_UNAVAILABLE");
   return {requests,statuses};
 }
-function jobId(p:ParameterRequest){return createHash("sha256").update(JSON.stringify([PARAMETER_SCHEMA,engineIdentity(p.strategy_id).profile,engineIdentity(p.strategy_id).engine_revision,p])).digest("hex");}
+function jobId(p:ParameterRequest){return createHash("sha256").update(JSON.stringify([PARAMETER_SCHEMA,engineIdentity(p.strategy_id,p).profile,engineIdentity(p.strategy_id,p).engine_revision,p])).digest("hex");}
 async function readBounded(path:string,max=MAX_REQUEST){
   if(await realpath(path)!==path)fail("QUEUE_INVALID_RECORD");
   const f=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
@@ -39,7 +39,7 @@ async function requestAt(requests:string,id:string):Promise<RequestRecord|null>{
     const d=await readBounded(join(requests,id+".json"));
     const p=validateParameterRequest(d.parameters);
     if(typeof d.submitted_at!=="string"||!Number.isFinite(Date.parse(d.submitted_at)))fail("QUEUE_INVALID_RECORD");
-    if(d.schema!==PARAMETER_SCHEMA||d.profile!==engineIdentity(p.strategy_id).profile||d.engine_revision!==engineIdentity(p.strategy_id).engine_revision||d.job_id!==id||d.formal_backtest_ready!==false||jobId(p)!==id||JSON.stringify(d.args)!==JSON.stringify(workerArguments(p)))fail("QUEUE_INVALID_RECORD");
+    if(d.schema!==PARAMETER_SCHEMA||d.profile!==engineIdentity(p.strategy_id,p).profile||d.engine_revision!==engineIdentity(p.strategy_id,p).engine_revision||d.job_id!==id||d.formal_backtest_ready!==false||jobId(p)!==id||JSON.stringify(d.args)!==JSON.stringify(workerArguments(p)))fail("QUEUE_INVALID_RECORD");
     return {...d,parameters:p} as RequestRecord;
   }catch(e){if(missing(e))return null;throw e;}
 }
@@ -74,7 +74,7 @@ export async function submitJob(input:unknown){
       if(s.state==="queued"||s.state==="running")active++;
     }
     if(active>=MAX_PENDING)fail("QUEUE_FULL");
-    const rec:RequestRecord={schema:PARAMETER_SCHEMA,...engineIdentity(p.strategy_id),job_id:id,parameters:p,args:workerArguments(p),submitted_at:new Date().toISOString(),formal_backtest_ready:false};
+    const rec:RequestRecord={schema:PARAMETER_SCHEMA,...engineIdentity(p.strategy_id,p),job_id:id,parameters:p,args:workerArguments(p),submitted_at:new Date().toISOString(),formal_backtest_ready:false};
     const temp=join(guard,"request.json"),target=join(requests,id+".json");
     const f=await open(temp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o640);
     try{await f.writeFile(JSON.stringify(rec)+"\n");await f.sync();}finally{await f.close();}
