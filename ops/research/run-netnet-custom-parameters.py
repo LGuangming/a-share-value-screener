@@ -39,7 +39,7 @@ def parameters(args):
     if len(args)!=7 or args[0]!="netnet_v1" or args[6]!="none":raise ValueError("unsupported strategy or density")
     cap=integer(args[4],20,100)
     if cap not in (20,40,60,80,100):raise ValueError("unsupported exposure")
-    return dict(initial_cash=integer(args[1],10000,10000000),holding_sessions=integer(args[2],5,20),max_positions=integer(args[3],1,10),exposure_cap=cap/100,stop_loss_rate=None if args[5]=="none" else integer(args[5],1,20)/100)
+    return dict(initial_cash=integer(args[1],10000,10000000),holding_sessions=integer(args[2],5,250),max_positions=integer(args[3],1,20),exposure_cap=cap/100,stop_loss_rate=None if args[5]=="none" else integer(args[5],1,20)/100)
 PARAMS=parameters(sys.argv[1:])
 
 SIGNALS=Path("/var/lib/ashare-generic-research-work/issue-6862391135/output")
