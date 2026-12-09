@@ -133,6 +133,15 @@ jobs:
           assert ctypes.CDLL("libzstd.so.1").ZSTD_versionNumber()==10507
           assert len(list(importlib.metadata.distributions()))==15
           print(open("/opt/cp313-provenance.json").read())
+          import hashlib
+          from pathlib import Path
+          meta=Path("/var/lib/dpkg/status.d/libc6")
+          assert "Version: 2.41-12+deb13u6" in meta.read_text().splitlines()
+          for line in Path(str(meta)+".md5sums").read_text().splitlines():
+              digest,rel=line.split(maxsplit=1)
+              assert hashlib.md5(Path("/"+rel).read_bytes()).hexdigest()==digest,rel
+          assert Path("/lib64/ld-linux-x86-64.so.2").samefile("/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2")
+          print("PASS: fixed libc6 full payload and matching runtime loader")
           print("PASS: minimal glibc native runtime")
           '
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges ashare-worker:minimal-eval --help
@@ -174,6 +183,14 @@ jobs:
             const [hash,...parts]=line.trim().split(/\s+/);const path="/"+parts.join(" ");
             a.equal(crypto.createHash("md5").update(fs.readFileSync(path)).digest("hex"),hash,path);
           }
+          const libcMeta="/var/lib/dpkg/status.d/libc6";
+          a.ok(fs.readFileSync(libcMeta,"utf8").split("\n").includes("Version: 2.41-12+deb13u6"));
+          for(const line of fs.readFileSync(libcMeta+".md5sums","utf8").trim().split("\n")){
+            const [hash,...parts]=line.trim().split(/\s+/);const path="/"+parts.join(" ");
+            a.equal(crypto.createHash("md5").update(fs.readFileSync(path)).digest("hex"),hash,path);
+          }
+          a.equal(fs.realpathSync("/lib64/ld-linux-x86-64.so.2"),fs.realpathSync("/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"));
+          console.log("PASS: Web fixed libc6 payload and matching loader");
           console.log("PASS: Web fixed zstd and OpenSSL shared-library payload and package metadata");
           '
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /nodejs/bin/node ashare-web:ci -e '
