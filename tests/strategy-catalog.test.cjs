@@ -59,3 +59,22 @@ test("technical daily display status is driven by verified publication rather th
   assert.match(file("components/technical-screen.tsx"),/当前不是零候选/);
   assert.match(file("components/strategy-switch.tsx"),/UnpublishedStrategyScreen/);
 });
+
+test("Net-Net historical dates execute the actual web validator and match the VPS job identity",()=>{
+  const ts=require("typescript");
+  const vm=require("node:vm");
+  const crypto=require("node:crypto");
+  const mod={exports:{}};
+  vm.runInNewContext(ts.transpileModule(file("lib/backtest-parameter-contract.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports:mod.exports});
+  const v=mod.exports;
+  const legacy={strategy_id:"netnet_v1",initial_cash:100000,holding_sessions:120,max_positions:15,exposure_cap_percent:100,stop_loss_percent:null,min_reversal_signals:null};
+  const p={...legacy,start_date:"2024-01-01",end_date:"2024-12-31"};
+  const validated=v.validateParameterRequest(p);
+  assert.equal(JSON.stringify(validated),JSON.stringify(p));
+  const engine=v.engineIdentity(p.strategy_id,validated);
+  assert.equal(crypto.createHash("sha256").update(JSON.stringify([v.PARAMETER_SCHEMA,engine.profile,engine.engine_revision,validated])).digest("hex"),"4743ca562c189be4a9f174c48fa303a6c5846ce960a8df0b52134d3a03a54c7c");
+  assert.equal(JSON.stringify(v.workerArguments(validated).slice(-2)),JSON.stringify(["2024-01-01","2024-12-31"]));
+  assert.equal(JSON.stringify(v.validateParameterRequest(legacy)),JSON.stringify(legacy));
+  assert.equal(v.validHistoricalDate("2024-02-29"),true);
+  for(const bad of [{...legacy,start_date:"2024-01-01"},{...p,start_date:"2024-02-30"},{...p,start_date:"2025-01-01"},{...p,end_date:"2026-01-01"},{...p,strategy_id:"quality_momentum_v0"}])assert.throws(()=>v.validateParameterRequest(bad));
+});
