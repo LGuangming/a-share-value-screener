@@ -70,3 +70,25 @@ class ConsumerTests(unittest.TestCase):
         self.assertEqual(m.validate(dict(p,holding_sessions=250,max_positions=20))["holding_sessions"],250)
         for q in (dict(p,holding_sessions=251),dict(p,max_positions=21),dict(long,strategy_id="quality_momentum_v0"),dict(long,strategy_id=m.TREND)):
             with self.assertRaises(ValueError):m.validate(q)
+
+    def test_historical_date_job_identity_and_validation(self):
+        p=dict(self.p,strategy_id="netnet_v1",holding_sessions=120,max_positions=15,min_reversal_signals=None)
+        dated=dict(p,start_date="2024-01-01",end_date="2024-12-31")
+        self.assertEqual(m.validate(dated),dated)
+        self.assertEqual(m.engine_identity(dated),(m.NETNET_DATE_PROFILE,m.NETNET_DATE_REVISION))
+        self.assertNotEqual(m.job_id(dated),m.job_id(p))
+        self.assertEqual(m.arguments(dated)[-2:],["2024-01-01","2024-12-31"])
+        for bad in (dict(p,start_date="2024-01-01"),dict(dated,start_date="2024-02-30"),dict(dated,start_date="2025-01-01"),dict(dated,end_date="2026-01-01"),dict(dated,strategy_id="quality_momentum_v0")):
+            with self.assertRaises(ValueError):m.validate(bad)
+    def test_date_report_rejects_wrong_scope(self):
+        import hashlib
+        p=dict(self.p,strategy_id="netnet_v1",holding_sessions=120,max_positions=15,min_reversal_signals=None,start_date="2024-01-01",end_date="2024-12-31")
+        out=self.root/"work";r=out/"netnet_v1";r.mkdir()
+        for name in ("projection.json","summary.json"):(r/name).write_text("{}")
+        h=hashlib.sha256(b"{}").hexdigest()
+        expected=m.expected_params(p);expected.pop("strategy");expected.pop("min_reversal_signals")
+        doc=dict(status="NETNET_CUSTOM_DATE_RANGE_RESEARCH",formal_backtest_ready=False,requested_start=20240101,requested_end=20241231,actual_start=20240102,actual_end=20241231,parameters=expected,results={"netnet_v1":dict(status="COMPLETED_NOT_CERTIFIED",formal_backtest_ready=False,run_id="a"*64,sessions=242,metrics={"total_return":.3},projection_sha256=h,summary_sha256=h)})
+        f=out/"report.json";f.write_text(json.dumps(doc))
+        self.assertEqual(m.verify_report(out,p),"a"*64)
+        doc["actual_start"]=20231231;f.write_text(json.dumps(doc))
+        with self.assertRaises(ValueError):m.verify_report(out,p)
