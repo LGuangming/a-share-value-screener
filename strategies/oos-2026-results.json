@@ -1,0 +1,201 @@
+{
+  "schema": "ashare-oos-price-proxy-v1",
+  "formal_backtest_ready": false,
+  "ma": {
+    "source": "https://github.com/LGuangming/ashare-vps-control/issues/261#issuecomment-7540458911",
+    "revision": "23ee2742699c76dc9d233ad8f1578d70e20bac60",
+    "archive_sha256": "4d3f43aba8c633fb81485c1ff682f2eb17cdc1e19713e91665a9d22c076bd0aa",
+    "report": {
+      "end": 20261204,
+      "equity_detail_sha256": "21ddcda21b32c8a688b99c93c4bf6ea0e84e4a893babfa08ad155489cbfee9c9",
+      "formal_backtest_ready": false,
+      "frozen_protocol_sha256": "764248d37e0fbfad9da71b09430344ac78df3f7c2d70efdd099d727233dd2549",
+      "frozen_signal_days": 105,
+      "frozen_v2": {
+        "annualized_return": -0.25443847984375323,
+        "blocked_sell_attempts": 1,
+        "buys": 50,
+        "closed_trades": 40,
+        "fees_paid": 608.2562496959346,
+        "max_drawdown": -0.3001185238747486,
+        "open_positions": 10,
+        "profit_factor": 0.40617329291435256,
+        "stale_mark_count": 2,
+        "total_return": -0.2288160103259499,
+        "win_rate": 0.275
+      },
+      "limitations": {
+        "adjusted_price_proxy_not_cash_ledger": true,
+        "capture_time_unknown": true,
+        "missing_dividend_capture_not_assumed_zero": true,
+        "missing_marks_retained_not_certified": true,
+        "no_actual_share_entitlement_or_rights_settlement": true,
+        "not_for_parameter_selection": true,
+        "provisional_name_candidates_not_certified": true
+      },
+      "market_equal_weight_proxy_return": -0.16019797256229473,
+      "market_rows": 710764,
+      "market_up_days": 105,
+      "netnet_status": "BLOCKED_2026_FINANCIAL_PIT_INPUTS",
+      "original": {
+        "annualized_return": -0.7038571211970465,
+        "blocked_sell_attempts": 27,
+        "buys": 198,
+        "closed_trades": 193,
+        "fees_paid": 3855.938923756781,
+        "max_drawdown": -0.7750698230332709,
+        "open_positions": 5,
+        "profit_factor": 0.7198378437661896,
+        "stale_mark_count": 6,
+        "total_return": -0.6593404335277914,
+        "win_rate": 0.27461139896373055
+      },
+      "provisional_entry_rows": 673900,
+      "sessions": 223,
+      "st_certified_rows": 0,
+      "start": 20260105,
+      "status": "OOS_MA_PRICE_PROXY_RESEARCH_ONLY"
+    }
+  },
+  "netnet": {
+    "source": "https://github.com/LGuangming/ashare-vps-control/issues/270#issuecomment-7542533134",
+    "revision": "8338b927997f4f4ead64f1032baff8a80aed7217",
+    "archive_sha256": "df9d9c355184d1b011867e4c279afbafcb17090489b77270d9c2a8d46a5bbb56",
+    "report": {
+      "end": 20261127,
+      "equity_detail_sha256": "f46aa5d6bdca0905e16b2ff0ab7cc1da85b28ef46fa2253b77eb7671d6dcd02e",
+      "financial_manifest_sha256": "b8b2a21c734729524f57938d5cc7327f5b4b1127a42a09d60718799aa02c4f18",
+      "formal_backtest_ready": false,
+      "frozen_protocol_sha256": "764248d37e0fbfad9da71b09430344ac78df3f7c2d70efdd099d727233dd2549",
+      "full_holdout": false,
+      "industry_sha256": "d321844dcd76040bd3477ea36e909c64c7f3b08ebe2b5f57658fa937bf16a2b5",
+      "limitations": {
+        "adjusted_price_proxy_not_cash_ledger": true,
+        "financial_revision_release_not_certified": true,
+        "fixed_20_session_rebalance_from_oos_start": true,
+        "fresh_cash_at_first_oos_session": true,
+        "historical_min_listing_age_execution_gate": true,
+        "industry_snapshot_not_historical": true,
+        "no_future_parameter_selection": true,
+        "no_missing_dividend_zero_assumption": true,
+        "provisional_name_candidates_not_certified": true
+      },
+      "market_equal_weight_proxy_return": -0.16130374795246794,
+      "market_pairs": 658548,
+      "netnet": {
+        "annualized_return": -0.09737877208078594,
+        "blocked_sell_attempts": 0,
+        "buys": 9,
+        "closed_trades": 3,
+        "fees_paid": 66.963599111727,
+        "max_drawdown": -0.1132162889133369,
+        "open_positions": 6,
+        "profit_factor": 0,
+        "stale_mark_count": 0,
+        "total_return": -0.08481527375657705,
+        "win_rate": 0
+      },
+      "provisional_entry_rows": 660063,
+      "rebalance_coverage": {
+        "20260105": {
+          "eligible": 3052,
+          "financial_ready": 2921,
+          "periods": {
+            "20250930": 2921
+          },
+          "signals": 3
+        },
+        "20260202": {
+          "eligible": 3053,
+          "financial_ready": 2916,
+          "periods": {
+            "20250930": 2915,
+            "20251231": 1
+          },
+          "signals": 3
+        },
+        "20260310": {
+          "eligible": 3054,
+          "financial_ready": 2918,
+          "periods": {
+            "20250930": 2897,
+            "20251231": 21
+          },
+          "signals": 3
+        },
+        "20260408": {
+          "eligible": 3047,
+          "financial_ready": 2908,
+          "periods": {
+            "20250930": 2140,
+            "20251231": 768
+          },
+          "signals": 3
+        },
+        "20260511": {
+          "eligible": 2985,
+          "financial_ready": 2865,
+          "periods": {
+            "20260331": 2865
+          },
+          "signals": 3
+        },
+        "20260608": {
+          "eligible": 3001,
+          "financial_ready": 2880,
+          "periods": {
+            "20260331": 2880
+          },
+          "signals": 3
+        },
+        "20260707": {
+          "eligible": 3018,
+          "financial_ready": 2897,
+          "periods": {
+            "20260331": 2897
+          },
+          "signals": 5
+        },
+        "20260804": {
+          "eligible": 3023,
+          "financial_ready": 2901,
+          "periods": {
+            "20260331": 2852,
+            "20260630": 49
+          },
+          "signals": 5
+        },
+        "20260901": {
+          "eligible": 3027,
+          "financial_ready": 2905,
+          "periods": {
+            "20260630": 2905
+          },
+          "signals": 3
+        },
+        "20260930": {
+          "eligible": 3021,
+          "financial_ready": 2901,
+          "periods": {
+            "20260630": 2901
+          },
+          "signals": 2
+        },
+        "20261104": {
+          "eligible": 3022,
+          "financial_ready": 2906,
+          "periods": {
+            "20260930": 2906
+          },
+          "signals": 5
+        }
+      },
+      "returns_computed": true,
+      "sessions": 218,
+      "signal_days": 11,
+      "source_cutoff": 20261128,
+      "start": 20260105,
+      "status": "OOS_NETNET_PRICE_PROXY_RESEARCH_ONLY"
+    }
+  }
+}
