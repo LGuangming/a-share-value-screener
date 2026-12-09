@@ -15,7 +15,7 @@ export type ParameterRequest={
   max_positions:number;exposure_cap_percent:number;stop_loss_percent:number|null;min_reversal_signals:number|null;start_date?:string;end_date?:string;
 };
 const FIELDS=["strategy_id","initial_cash","holding_sessions","max_positions","exposure_cap_percent","stop_loss_percent","min_reversal_signals"];
-export function validHistoricalDate(v:unknown):v is string{if(typeof v!=="string"||!/^\\d{4}-\\d{2}-\\d{2}$/.test(v)||v<"2020-07-01"||v>"2025-12-31")return false;const t=Date.parse(v+"T00:00:00Z");return Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===v;}
+export function validHistoricalDate(v:unknown):v is string{if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(v)||v<"2020-07-01"||v>"2025-12-31")return false;const t=Date.parse(v+"T00:00:00Z");return Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===v;}
 function integer(x:unknown,lo:number,hi:number):x is number{return typeof x==="number"&&Number.isInteger(x)&&x>=lo&&x<=hi;}
 export function validateParameterRequest(input:unknown):ParameterRequest{
   if(!input||typeof input!=="object"||Array.isArray(input))throw Error("INVALID_PARAMETERS");
