@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Single-job, unprivileged consumer for the P1 local request spool."""
 import argparse
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import fcntl
 import hashlib
 import importlib.util
@@ -24,10 +24,14 @@ FUND_PROFILE="fundamental_fixed_evidence_2020_2025_v2"
 FUND_ENTRY="ops/research/run-backtest-parameter-v2.py"
 NETNET_LONG_REVISION="15ea25de3b1daf6c08c0f5c67fb1d45f00eed9d6"
 NETNET_LONG_PROFILE="netnet_long_horizon_2020_2025_v3"
+NETNET_DATE_PROFILE="netnet_history_date_range_v4"
+NETNET_DATE_REVISION="7eba195cd5f5ef9c8226618fe6c7048158cedf9f"
+NETNET_DATE_ENTRY="ops/research/run-netnet-history-date-range.py"
 def long_netnet(p):
     return p["strategy_id"]=="netnet_v1" and (p["holding_sessions"]>20 or p["max_positions"]>10)
 FUND={"netnet_v1":"NETNET","quality_momentum_v0":"QUALITY"}
 def engine_identity(p):
+    if "start_date" in p:return (NETNET_DATE_PROFILE,NETNET_DATE_REVISION)
     if long_netnet(p):return (NETNET_LONG_PROFILE,NETNET_LONG_REVISION)
     return (FUND_PROFILE,FUND_REVISION) if p["strategy_id"] in FUND else (PROFILE,REVISION)
 TREND="ma_trend_research_v0"
@@ -49,7 +53,15 @@ def integer(v,lo,hi):
     return type(v) is int and lo<=v<=hi
 
 def validate(p):
-    require(type(p) is dict and set(p)==set(FIELDS),"FIELDS")
+    require(type(p) is dict,"FIELDS")
+    dated="start_date" in p or "end_date" in p
+    require(set(p)==set(FIELDS)|({"start_date","end_date"} if dated else set()),"FIELDS")
+    if dated:
+        require(p["strategy_id"]=="netnet_v1","DATE_STRATEGY")
+        for k in ("start_date","end_date"):
+            require(type(p[k]) is str and re.fullmatch(r"\d{4}-\d{2}-\d{2}",p[k]) is not None,"DATE_FORMAT")
+            require(date.fromisoformat(p[k]).isoformat()==p[k],"DATE_FORMAT")
+        require("2020-07-01"<=p["start_date"]<p["end_date"]<="2025-12-31","DATE_RANGE")
     require(p["strategy_id"] in (TREND,REVERSAL,*FUND),"STRATEGY")
     require(integer(p["initial_cash"],10000,10000000) and integer(p["holding_sessions"],5,250 if p["strategy_id"]=="netnet_v1" else 20)
             and integer(p["max_positions"],1,20 if p["strategy_id"]=="netnet_v1" else 10),"RANGE")
@@ -57,10 +69,10 @@ def validate(p):
     require(type(cap) is int and cap in (20,40,60,80,100),"CAP")
     require(stop is None or integer(stop,1,20),"STOP")
     require(density is None or (p["strategy_id"]==REVERSAL and type(density) is int and density in (5,10,15,20)),"DENSITY")
-    return {k:p[k] for k in FIELDS}
+    return {k:p[k] for k in FIELDS+ (("start_date","end_date") if dated else ())}
 
 def arguments(p):
-    return ["run",*[str(p[k]) if p[k] is not None else "none" for k in FIELDS]]
+    return ["run",*[str(p[k]) if p[k] is not None else "none" for k in FIELDS],*([p["start_date"],p["end_date"]] if "start_date" in p else [])]
 
 def job_id(p):
     return identity([SCHEMA,*engine_identity(p),p])
@@ -121,6 +133,22 @@ def expected_params(p):
 
 def verify_report(out,p):
     d=read_json(out/"report.json")
+    if "start_date" in p:
+        require(d["status"]=="NETNET_CUSTOM_DATE_RANGE_RESEARCH" and d["formal_backtest_ready"] is False,"DATE_REPORT_STATE")
+        require(d["requested_start"]==int(p["start_date"].replace("-","")) and d["requested_end"]==int(p["end_date"].replace("-","")),"REPORT_DATE_RANGE")
+        require(d["requested_start"]<=d["actual_start"]<=d["actual_end"]<=d["requested_end"],"ACTUAL_DATE_RANGE")
+        expected=expected_params(p);expected.pop("strategy");expected.pop("min_reversal_signals")
+        require(d["parameters"]==expected,"REPORT_PARAMETERS")
+        require(set(d["results"])=={"netnet_v1"},"REPORT_STRATEGY")
+        row=d["results"]["netnet_v1"]
+        require(row["status"]=="COMPLETED_NOT_CERTIFIED" and row["formal_backtest_ready"] is False and integer(row["sessions"],20,1338),"REPORT_STATE")
+        require(type(row["run_id"]) is str and ID.fullmatch(row["run_id"]),"REPORT_RUN_ID")
+        require(type(row["metrics"]) is dict and all(v is None or (type(v) in (int,float) and math.isfinite(v)) for v in row["metrics"].values()),"REPORT_METRICS")
+        for name,key in (("projection.json","projection_sha256"),("summary.json","summary_sha256")):
+            source=out/"netnet_v1"/name
+            require(source.is_file() and not source.is_symlink(),"REPORT_FILE")
+            with source.open("rb") as f:require(hashlib.file_digest(f,"sha256").hexdigest()==row[key],"REPORT_DIGEST")
+        return row["run_id"]
     require(d["status"]=="PARAMETER_RUN_COMPLETED_NOT_CERTIFIED" and d["formal_backtest_ready"] is False and d["sessions"]==1338,"REPORT_STATE")
     require(d["parameters"]==expected_params(p),"REPORT_PARAMETERS")
     require(type(d["run_id"]) is str and ID.fullmatch(d["run_id"]),"REPORT_RUN_ID")
@@ -128,17 +156,21 @@ def verify_report(out,p):
     require(set(("total_return","annualized_return","max_drawdown","closed_trades"))<=set(d["metrics"]),"REPORT_METRICS")
     return d["run_id"]
 
-def execute(engine,python,research,out,p,fundamental_engine=None,long_engine=None):
+def execute(engine,python,research,out,p,fundamental_engine=None,long_engine=None,date_engine=None):
     fundamental=p["strategy_id"] in FUND
     if fundamental:
         selected=long_engine if long_netnet(p) else fundamental_engine
         require(selected is not None,"FUNDAMENTAL_ENGINE_DISABLED")
         engine=selected
     entry=FUND_ENTRY if fundamental else ENTRY
+    args=arguments(p)
+    if "start_date" in p:
+        require(date_engine is not None,"DATE_ENGINE_DISABLED")
+        engine=date_engine;entry=NETNET_DATE_ENTRY;args=args[1:]
     env={"PATH":"/usr/bin:/bin","ASHARE_SOURCE_ROOT":str(engine),"ASHARE_JOB_OUTPUT":str(out),
          "ASHARE_RESEARCH_INPUT":str(research),"HOME":str(out),"TMPDIR":str(out),"LANG":"C.UTF-8"}
     # No browser-provided executable, environment, path or shell.
-    subprocess.run([str(python),"-I","-B",str(engine/entry),*arguments(p)],
+    subprocess.run([str(python),"-I","-B",str(engine/entry),*args],
                    cwd=out,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL,timeout=1800,check=True)
 
@@ -146,8 +178,13 @@ def project(out,p,i,rid,target):
     # Same reviewed P0 normalizer, applied to one explicitly selected completed run.
     spec=importlib.util.spec_from_file_location("publication",Path(__file__).with_name("export-fundamental-backtest-research.py" if p["strategy_id"] in FUND else "export-backtest-research.py"))
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
-    r=mod.export_run(out/"portfolio")[p["strategy_id"]]
-    require(r["run_id"]==rid and r["sessions"]==1338,"PROJECTION_IDENTITY")
+    r=mod.export_run(out/("netnet_v1" if "start_date" in p else "portfolio"))[p["strategy_id"]]
+    require(r["run_id"]==rid,"PROJECTION_IDENTITY")
+    if "start_date" in p:
+        d=read_json(out/"report.json")
+        require(r["sessions"]==d["results"]["netnet_v1"]["sessions"] and integer(r["sessions"],20,1338),"PROJECTION_SESSIONS")
+        require(r["start"]==p["start_date"] and r["end"]==p["end_date"] and int(r["actual_first_day"].replace("-",""))==d["actual_start"] and int(r["actual_last_day"].replace("-",""))==d["actual_end"],"PROJECTION_DATE_RANGE")
+    else:require(r["sessions"]==1338,"PROJECTION_IDENTITY")
     expected=expected_params(p)
     require(r["initial_cash"]==expected["initial_cash"] and all(r["config"][k]==expected[k] for k in ("initial_cash","holding_sessions","max_positions","stop_loss_rate")),"PROJECTION_CONFIG")
     require(r["policy"].get("exposure_cap",1)==expected["exposure_cap"] and r["policy"].get("min_reversal_signals")==expected["min_reversal_signals"],"PROJECTION_POLICY")
@@ -212,6 +249,7 @@ def main():
     for k in ("root","engine","python","research"):p.add_argument("--"+k,type=Path,required=True)
     p.add_argument("--fundamental-engine",type=Path)
     p.add_argument("--netnet-long-engine",type=Path)
+    p.add_argument("--netnet-date-engine",type=Path)
     a=p.parse_args()
     # Administrative configuration only. Never expose these arguments through HTTP.
     require(os.geteuid()!=0,"RUN_AS_UNPRIVILEGED_USER")
@@ -221,6 +259,8 @@ def main():
     if fund:require((fund/FUND_ENTRY).is_file(),"FUNDAMENTAL_RUNTIME")
     long_engine=safe_dir(a.netnet_long_engine) if a.netnet_long_engine else None
     if long_engine:require((long_engine/FUND_ENTRY).is_file(),"NETNET_LONG_RUNTIME")
-    print(consume(root,engine,a.python,research,runner=lambda e,py,re,o,p:execute(e,py,re,o,p,fund,long_engine),storage_guard=True))
+    date_engine=safe_dir(a.netnet_date_engine) if a.netnet_date_engine else None
+    if date_engine:require((date_engine/NETNET_DATE_ENTRY).is_file(),"NETNET_DATE_RUNTIME")
+    print(consume(root,engine,a.python,research,runner=lambda e,py,re,o,p:execute(e,py,re,o,p,fund,long_engine,date_engine),storage_guard=True))
 
 if __name__=="__main__":main()

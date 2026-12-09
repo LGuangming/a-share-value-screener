@@ -10,9 +10,10 @@ const errors:Record<string,string>={QUEUE_FULL:"任务队列已满",QUEUE_HISTOR
 export default function BacktestParameterWorkspace({strategyId}:{strategyId:ParameterRequest["strategy_id"]}){
   const reversal=strategyId==="oversold_reversion_v0",fundamental=isFundamentalStrategy(strategyId),netnet=strategyId==="netnet_v1";
   const [cash,setCash]=useState("100000"),[holding,setHolding]=useState(netnet?"120":fundamental?"20":"10"),[positions,setPositions]=useState(netnet?"15":"5"),[cap,setCap]=useState(reversal?"40":"100"),[stop,setStop]=useState(reversal||fundamental?"none":"5"),[density,setDensity]=useState("10");
+  const [customDates,setCustomDates]=useState(false),[startDate,setStartDate]=useState("2020-07-01"),[endDate,setEndDate]=useState("2025-12-31");
   const [jobs,setJobs]=useState<Job[]>([]),[error,setError]=useState(""),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[notice,setNotice]=useState("");
   let params:ParameterRequest|null=null;
-  try{params=validateParameterRequest({strategy_id:strategyId,initial_cash:Number(cash),holding_sessions:Number(holding),max_positions:Number(positions),exposure_cap_percent:Number(cap),stop_loss_percent:stop==="none"?null:Number(stop),min_reversal_signals:!reversal||density==="none"?null:Number(density)});}catch{}
+  try{params=validateParameterRequest({strategy_id:strategyId,initial_cash:Number(cash),holding_sessions:Number(holding),max_positions:Number(positions),exposure_cap_percent:Number(cap),stop_loss_percent:stop==="none"?null:Number(stop),min_reversal_signals:!reversal||density==="none"?null:Number(density),...(netnet&&customDates?{start_date:startDate,end_date:endDate}:{})});}catch{}
   const refresh=useCallback(async(signal?:AbortSignal)=>{
     try{
       const res=await fetch(api,{cache:"no-store",signal});
@@ -41,7 +42,8 @@ export default function BacktestParameterWorkspace({strategyId}:{strategyId:Para
   }
   return <div className="backtest-config">
     <h3>自定义组合参数 · 研究版</h3>
-    <p>回测区间为2020年7月至2025年12月，使用既定信号及历史交易费用假设。暂不支持修改日期、信号阈值或费用。仓位限制适用于买入时，不是强制再平衡上限。{fundamental?"基本面信号固定每20个交易日生成，持仓周期独立。退市现金选择权仅采用已记录的研究假设。":""}</p>
+    <p>回测区间为2020年7月至2025年12月，使用既定信号及历史交易费用假设。{netnet?"Net-Net支持自定义历史起止日期。":"当前策略使用固定历史区间。"}暂不支持修改信号阈值或费用。仓位限制适用于买入时，不是强制再平衡上限。{fundamental?"基本面信号固定每20个交易日生成，持仓周期独立。退市现金选择权仅采用已记录的研究假设。":""}</p>
+    {netnet&&<><label><span><input type="checkbox" checked={customDates} onChange={e=>setCustomDates(e.target.checked)}/> 自定义历史日期</span></label>{customDates&&<><label>开始日期<input type="date" min="2020-07-01" max={endDate} value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>结束日期<input type="date" min={startDate} max="2025-12-31" value={endDate} onChange={e=>setEndDate(e.target.value)}/></label><p>区间至少20个交易日，按所选起点独立建仓，沿用历史信号生成日历。</p></>}</>}
     <label>初始资金（元）<input type="number" min="10000" max="10000000" step="1" value={cash} onChange={e=>setCash(e.target.value)}/></label>
     <label>持仓周期（交易日）<input type="number" min="5" max={netnet?250:20} step="1" value={holding} onChange={e=>setHolding(e.target.value)}/></label>
     <label>最大持仓数<input type="number" min="1" max={netnet?20:10} step="1" value={positions} onChange={e=>setPositions(e.target.value)}/></label>
@@ -57,6 +59,7 @@ export default function BacktestParameterWorkspace({strategyId}:{strategyId:Para
     {loaded&&!jobs.some(j=>j.parameters.strategy_id===strategyId)&&<p>暂无历史任务</p>}
     {jobs.filter(j=>j.parameters.strategy_id===strategyId).map(j=><div key={j.job_id} style={{padding:"10px 0",borderBottom:"1px solid var(--border)"}}>
       <strong>{labels[j.state]}</strong> · {j.submitted_at.slice(0,16).replace("T"," ")} UTC
+      {j.parameters.start_date&&<p>{j.parameters.start_date} — {j.parameters.end_date}</p>}
       <p>资金 {j.parameters.initial_cash.toLocaleString("zh-CN")} 元 · {j.parameters.holding_sessions}日 · {j.parameters.max_positions}只 · {j.parameters.exposure_cap_percent}%仓位 · 止损 {j.parameters.stop_loss_percent===null?"关闭":j.parameters.stop_loss_percent+"%"}{reversal?" · 信号 "+(j.parameters.min_reversal_signals??"不限"):""}</p>
       {j.state==="completed"&&<Link className="inline-link" href={"/backtest?strategy="+encodeURIComponent(strategyId)+"&job="+encodeURIComponent(j.job_id)}>查看本次回测结果</Link>}
       {j.error_code&&<p>{errors[j.error_code]??"本次回测未能完成，请稍后重试。"}</p>}
