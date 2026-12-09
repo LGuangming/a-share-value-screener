@@ -732,11 +732,14 @@ test("investor-facing pages omit internal implementation descriptions but keep r
   assert.match(draft,/参数预览不会修改当前策略/);
 });
 
-test("screener selector is integrated into the compact page heading without a separate card",()=>{
-  const page=read("app/page.tsx"),sw=read("components/strategy-switch.tsx"),css=read("app/theme-orange.css");
+test("screener and trading observation share the compact strategy heading, without a separate selector card",()=>{
+  const page=read("app/page.tsx"),signals=read("app/signals/page.tsx"),sw=read("components/strategy-switch.tsx"),css=read("app/theme-orange.css");
   assert.match(page,/<StrategySwitch mode="screen" screenHeader=/);
+  assert.match(signals,/<StrategySwitch mode="signals" screenHeader=/);
   assert.match(page,/screenActions=/);
-  assert.match(sw,/mode==="screen" \? <header className="page-top screener-page-top">/);
+  assert.match(signals,/screenActions=/);
+  assert.doesNotMatch(signals,/<div className="page-top">/);
+  assert.match(sw,/mode!=="methodology" \? <header className="page-top screener-page-top">/);
   assert.match(sw,/className="screener-strategy-tools" role="group"/);
   assert.match(sw,/<\/header> :\s*<section className="panel strategy-switch-panel"/);
   assert.match(css,/\.screener-strategy-tools \.catalog-strategy-trigger small\{display:none\}/);
