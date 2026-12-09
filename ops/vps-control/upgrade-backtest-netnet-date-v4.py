@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Root-local upgrade preserving all P1–V3 engines and queued history."""
-import argparse,fcntl,importlib.util,os,re,shutil,subprocess,sys,tempfile
+import argparse,fcntl,importlib.util,os,re,shutil,subprocess,sys
 from pathlib import Path
 sys.dont_write_bytecode=True
 spec=importlib.util.spec_from_file_location("v3",Path(__file__).with_name("upgrade-backtest-netnet-long-v3.py"))
@@ -24,6 +24,7 @@ def main():
     with os.fdopen(os.open(p1.LOCK,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"r+") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         need(p1.check_active(p1.TIMER),"timer inactive")
+        need(not p1.check_active(p1.SERVICE),"active parameter job")
         p1.run(["/usr/bin/python3","-I","-B","-m","unittest","discover","-s",str(repo/"backend/tests"),"-p","test_backtest_parameter_consumer.py"],True)
         if not a.activate:print("V4 PREFLIGHT PASS");return
         p1.run(["/usr/bin/systemctl","stop",p1.TIMER])
@@ -52,6 +53,6 @@ def main():
             if changed:
                 need(DROP.read_text()==UNIT,"drop-in drift");DROP.unlink();p1.run(["/usr/bin/systemctl","daemon-reload"])
             if created:shutil.rmtree(DEST)
-            p1.run(["/usr/bin/systemctl","start",p1.TIMER"])
+            p1.run(["/usr/bin/systemctl","start",p1.TIMER])
             raise
 if __name__=="__main__":main()
