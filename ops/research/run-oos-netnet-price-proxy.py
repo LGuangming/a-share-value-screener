@@ -28,7 +28,7 @@ def main():
         write_new(OUT/"report.json",{"status":"OOS_NETNET_FIN20_HANDOFF_REQUIRED","formal_backtest_ready":False,"returns_computed":False});return
     fm=root/"snapshot-manifest.json";financial=read(fm);fmhash=sha256(fm)
     need(root.resolve()==root and not os.access(root,os.W_OK) and fm.resolve()==fm and not os.access(fm,os.W_OK),"immutable financial handoff")
-    need(financial["schema"]=="oos-fin20-financial-events-v1" and financial["formal_backtest_ready"] is False and financial["pit_certified"] is False,"financial manifest")
+    need(financial["schema"]=="oos-fin20-financial-events-v1" and financial["formal_backtest_ready"] is False and financial["pit_certified"] is False and financial["source_manifest_sha256"]=="bbac0c9b8963ade0f935a95123b54963abc2210214b536464a94cfb1baf50cd7" and financial["version_policy"]=="consistent_existing_source_row_no_merge_v1","financial manifest")
     cutoff=date.fromisoformat(financial["source_cutoff"]);need(cutoff>=date(2026,10,31),"financial cutoff")
     end=min(cutoff,date(2026,12,4))
     events={};file_hashes={}
@@ -96,7 +96,12 @@ def main():
         n,u,bad=db.execute("SELECT count(*),count(DISTINCT(ts_code,trade_date)),count(*) FILTER(WHERE entry_eligible IS DISTINCT FROM FALSE OR st_certified IS DISTINCT FROM FALSE OR capture_time_certified IS DISTINCT FROM FALSE) FROM read_parquet(?,hive_partitioning=false)",[names]).fetchone()
         need(n==u==710764 and bad==0,"sidecar eligibility boundary")
         # Same provisional normal-name / limit-band evidence as the MA holdout.
-        # No technical listing-age filter is imposed on the original Net-Net rule.
+        # Preserve the historical minimum listing-age execution gate.
+        ages={};prior={}
+        for part,(_,ds) in enumerate(bt04.expected(olddays).items()):
+            for day,bars,eligible,factors in bt05.partition_days(db,oldfiles[part],oldsecurity[part],ds,ages,config.min_listing_sessions):
+                prior={c:bars[c].close*factors[c] for c in eligible if factors.get(c) is not None and factors[c]>0}
+        need(prior,"prior session benchmark")
         
         class Proxy:
             def __init__(self,hold,positions,stop=None):
@@ -142,19 +147,22 @@ def main():
                 "profit_factor":self.profit/self.loss if self.loss else None,"fees_paid":self.fees,"blocked_sell_attempts":self.blocked,
                 "stale_mark_count":self.stale,"open_positions":len(self.pos)}
 
-        net=Proxy(120,15);benchmark=1.;prev={};coverage={};eligible_rows=0;market_pairs=0;signal_days=0
+        net=Proxy(120,15);benchmark=1.;prev=prior;coverage={};eligible_rows=0;market_pairs=0;signal_days=0
         for i,(d,path,np) in enumerate(zip(newdays,newfiles,names)):
             if d>end:break
             rows=db.execute("""SELECT m.ts_code,m.open,m."close",m.adj_factor,m.up_limit,m.down_limit,m.limits_valid,m.suspend_event_count,m.vol,m.factor_valid,m.ohlcv_valid,m.pb,m.total_mv,n.candidate_status
               FROM read_parquet(?,hive_partitioning=false) m JOIN read_parquet(?,hive_partitioning=false) n USING(ts_code,trade_date)
               WHERE regexp_full_match(m.ts_code,?) ORDER BY m.ts_code""",[path,np,bt04.MAIN_SQL]).fetchall()
-            bars={};elig=set();rank=[];ready=0;fiscal=Counter()
+            bars={};elig=set();exec_eligible=set();rank=[];ready=0;fiscal=Counter()
             for c,o,cl,f,u,l,lok,ev,v,fok,ook,pb,mv,status in rows:
                 need(c not in bars and fok and ook and f is not None and f>0 and ev is not None,"invalid price row")
                 suspended=ev>0 or v<=0
+                age=ages.get(c,0)
+                if not suspended:ages[c]=age+1
                 bars[c]=(o,cl,f,u if lok else None,l if lok else None,suspended)
                 if not (status=="NORMAL_NAME_CANDIDATE" and lok and u is not None and l is not None and u+l>0 and abs(u-l-.10*(u+l))<=.021 and abs(u-l-.05*(u+l))>.021 and not suspended):continue
                 elig.add(c)
+                if age>=config.min_listing_sessions:exec_eligible.add(c)
                 if i%20 or c not in metadata:continue
                 b=asof("balancesheet",c,d);inc=asof("income",c,d);cash=asof("cashflow",c,d)
                 if b is None or (d-date.fromisoformat(b["period"])).days>540 or b["total_cur_assets"] is None or b["total_liab"] is None or mv is None or mv<=0:continue
@@ -165,12 +173,12 @@ def main():
             if i%20==0:
                 coverage[d.strftime("%Y%m%d")]={"eligible":len(elig),"financial_ready":ready,"signals":len(rank),"periods":dict(fiscal)}
                 signal_days+=bool(rank)
-            current={c:bars[c][1]*bars[c][2] for c in elig}
+            current={c:bars[c][1]*bars[c][2] for c in exec_eligible}
             paired=sorted(prev.keys()&current.keys())
             if len(paired)>=100:
                 benchmark*=sum(current[c]/prev[c] for c in paired)/len(paired);market_pairs+=len(paired)
             prev=current
-            net.step(i,d,bars,elig,[c for _,c in sorted(rank,key=lambda x:(-x[0],x[1]))])
+            net.step(i,d,bars,exec_eligible,[c for _,c in sorted(rank,key=lambda x:(-x[0],x[1]))])
         need(net.curve and coverage,"empty holdout")
         for mp,mh,np,nh in input_hashes:need(sha256(Path(mp))==mh and sha256(Path(np))==nh,"market drift")
         need(sha256(fm)==fmhash and sha256(industry)==ih and all(sha256(p)==h for p,h in file_hashes.items()),"financial drift")
@@ -183,5 +191,5 @@ def main():
       "industry_sha256":ih,"equity_detail_sha256":sha256(detail),"provisional_entry_rows":eligible_rows,"signal_days":signal_days,"rebalance_coverage":coverage,
       "netnet":net.metrics(),"market_equal_weight_proxy_return":benchmark-1,"market_pairs":market_pairs,
       "limitations":{"adjusted_price_proxy_not_cash_ledger":True,"provisional_name_candidates_not_certified":True,"industry_snapshot_not_historical":True,
-      "financial_revision_release_not_certified":True,"fresh_cash_at_first_oos_session":True,"fixed_20_session_rebalance_from_oos_start":True,"no_future_parameter_selection":True,"no_missing_dividend_zero_assumption":True}})
+      "financial_revision_release_not_certified":True,"historical_min_listing_age_execution_gate":True,"fresh_cash_at_first_oos_session":True,"fixed_20_session_rebalance_from_oos_start":True,"no_future_parameter_selection":True,"no_missing_dividend_zero_assumption":True}})
 if __name__=="__main__":main()
