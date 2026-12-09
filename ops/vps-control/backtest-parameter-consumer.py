@@ -22,8 +22,13 @@ ENTRY="ops/research/run-backtest-parameter-v1.py"
 FUND_REVISION="13deb654fec8581f26d4fdf84cff0fd450656601"
 FUND_PROFILE="fundamental_fixed_evidence_2020_2025_v2"
 FUND_ENTRY="ops/research/run-backtest-parameter-v2.py"
+NETNET_LONG_REVISION="15ea25de3b1daf6c08c0f5c67fb1d45f00eed9d6"
+NETNET_LONG_PROFILE="netnet_long_horizon_2020_2025_v3"
+def long_netnet(p):
+    return p["strategy_id"]=="netnet_v1" and (p["holding_sessions"]>20 or p["max_positions"]>10)
 FUND={"netnet_v1":"NETNET","quality_momentum_v0":"QUALITY"}
 def engine_identity(p):
+    if long_netnet(p):return (NETNET_LONG_PROFILE,NETNET_LONG_REVISION)
     return (FUND_PROFILE,FUND_REVISION) if p["strategy_id"] in FUND else (PROFILE,REVISION)
 TREND="ma_trend_research_v0"
 REVERSAL="oversold_reversion_v0"
@@ -46,8 +51,8 @@ def integer(v,lo,hi):
 def validate(p):
     require(type(p) is dict and set(p)==set(FIELDS),"FIELDS")
     require(p["strategy_id"] in (TREND,REVERSAL,*FUND),"STRATEGY")
-    require(integer(p["initial_cash"],10000,10000000) and integer(p["holding_sessions"],5,20)
-            and integer(p["max_positions"],1,10),"RANGE")
+    require(integer(p["initial_cash"],10000,10000000) and integer(p["holding_sessions"],5,250 if p["strategy_id"]=="netnet_v1" else 20)
+            and integer(p["max_positions"],1,20 if p["strategy_id"]=="netnet_v1" else 10),"RANGE")
     cap,stop,density=(p[k] for k in FIELDS[4:])
     require(type(cap) is int and cap in (20,40,60,80,100),"CAP")
     require(stop is None or integer(stop,1,20),"STOP")
@@ -123,11 +128,12 @@ def verify_report(out,p):
     require(set(("total_return","annualized_return","max_drawdown","closed_trades"))<=set(d["metrics"]),"REPORT_METRICS")
     return d["run_id"]
 
-def execute(engine,python,research,out,p,fundamental_engine=None):
+def execute(engine,python,research,out,p,fundamental_engine=None,long_engine=None):
     fundamental=p["strategy_id"] in FUND
     if fundamental:
-        require(fundamental_engine is not None,"FUNDAMENTAL_ENGINE_DISABLED")
-        engine=fundamental_engine
+        selected=long_engine if long_netnet(p) else fundamental_engine
+        require(selected is not None,"FUNDAMENTAL_ENGINE_DISABLED")
+        engine=selected
     entry=FUND_ENTRY if fundamental else ENTRY
     env={"PATH":"/usr/bin:/bin","ASHARE_SOURCE_ROOT":str(engine),"ASHARE_JOB_OUTPUT":str(out),
          "ASHARE_RESEARCH_INPUT":str(research),"HOME":str(out),"TMPDIR":str(out),"LANG":"C.UTF-8"}
@@ -205,6 +211,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("root","engine","python","research"):p.add_argument("--"+k,type=Path,required=True)
     p.add_argument("--fundamental-engine",type=Path)
+    p.add_argument("--netnet-long-engine",type=Path)
     a=p.parse_args()
     # Administrative configuration only. Never expose these arguments through HTTP.
     require(os.geteuid()!=0,"RUN_AS_UNPRIVILEGED_USER")
@@ -212,6 +219,8 @@ def main():
     require(a.python.is_absolute() and a.python.is_file() and (engine/ENTRY).is_file(),"RUNTIME")
     fund=safe_dir(a.fundamental_engine) if a.fundamental_engine else None
     if fund:require((fund/FUND_ENTRY).is_file(),"FUNDAMENTAL_RUNTIME")
-    print(consume(root,engine,a.python,research,runner=lambda e,py,re,o,p:execute(e,py,re,o,p,fund),storage_guard=True))
+    long_engine=safe_dir(a.netnet_long_engine) if a.netnet_long_engine else None
+    if long_engine:require((long_engine/FUND_ENTRY).is_file(),"NETNET_LONG_RUNTIME")
+    print(consume(root,engine,a.python,research,runner=lambda e,py,re,o,p:execute(e,py,re,o,p,fund,long_engine),storage_guard=True))
 
 if __name__=="__main__":main()
