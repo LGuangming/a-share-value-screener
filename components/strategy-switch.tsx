@@ -96,9 +96,9 @@ export default function StrategySwitch({
   }
 
   return <>
-    {mode==="screen" ? <header className="page-top screener-page-top">
+    {mode!=="methodology" ? <header className="page-top screener-page-top">
       {screenHeader}
-      <div className="screener-strategy-tools" role="group" aria-label="选股策略">
+      <div className="screener-strategy-tools" role="group" aria-label={mode==="signals"?"交易观察策略":"选股策略"}>
         {strategyPicker}
         {strategyState}
         {strategyContext}
@@ -110,12 +110,11 @@ export default function StrategySwitch({
       <div className="strategy-switch-top">
         <div>
           <div className="section-kicker">STRATEGY SELECTOR</div>
-          <h2>{mode === "signals" ? "交易观察策略" : "筛选方法策略"}</h2>
+          <h2>筛选方法策略</h2>
           
         </div>
         {strategyState}
       </div>
-      {mode!=="methodology"&&<div className="strategy-switch-footer">{refreshButton}</div>}
       {strategyPicker}
       {strategyContext}
     </section>}
