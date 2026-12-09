@@ -22,7 +22,7 @@ def main():
     if k in TECH:
         subprocess.run([sys.executable,"-I","-B",str(SRC/"ops/research/run-backtest-parameter-v1.py"),*args],check=True);return
     need(density=="none","unsupported density")
-    params={"initial_cash":integer(cash,10000,10000000),"holding_sessions":integer(holding,5,20),"max_positions":integer(positions,1,10),"exposure_cap":integer(cap,20,100)/100,"stop_loss_rate":None if stop=="none" else integer(stop,1,20)/100}
+    params={"initial_cash":integer(cash,10000,10000000),"holding_sessions":integer(holding,5,250 if k=="netnet_v1" else 20),"max_positions":integer(positions,1,20 if k=="netnet_v1" else 10),"exposure_cap":integer(cap,20,100)/100,"stop_loss_rate":None if stop=="none" else integer(stop,1,20)/100}
     need(params["exposure_cap"] in (.2,.4,.6,.8,1.),"unsupported cap")
     entry,folder,state=FUND[k]
     temp=OUT/"fundamental";temp.mkdir(mode=0o700)
