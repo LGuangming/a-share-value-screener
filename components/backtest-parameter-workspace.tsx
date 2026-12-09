@@ -8,8 +8,8 @@ const labels={queued:"排队中",running:"回测执行中",completed:"已完成"
 const api="/api/backtest/jobs";
 const errors:Record<string,string>={QUEUE_FULL:"任务队列已满",QUEUE_HISTORY_FULL:"历史任务已达上限，请联系管理员",QUEUE_BUSY:"正在提交其他任务，请重试",QUEUE_DISABLED:"自定义回测尚未开放",UNAUTHORIZED:"登录已失效，请重新登录",INVALID_PARAMETERS:"参数无效",QUEUE_UNAVAILABLE:"自定义回测暂不可用"};
 export default function BacktestParameterWorkspace({strategyId}:{strategyId:ParameterRequest["strategy_id"]}){
-  const reversal=strategyId==="oversold_reversion_v0",fundamental=isFundamentalStrategy(strategyId);
-  const [cash,setCash]=useState("100000"),[holding,setHolding]=useState(fundamental?"20":"10"),[positions,setPositions]=useState("5"),[cap,setCap]=useState(reversal?"40":"100"),[stop,setStop]=useState(reversal||fundamental?"none":"5"),[density,setDensity]=useState("10");
+  const reversal=strategyId==="oversold_reversion_v0",fundamental=isFundamentalStrategy(strategyId),netnet=strategyId==="netnet_v1";
+  const [cash,setCash]=useState("100000"),[holding,setHolding]=useState(netnet?"120":fundamental?"20":"10"),[positions,setPositions]=useState(netnet?"15":"5"),[cap,setCap]=useState(reversal?"40":"100"),[stop,setStop]=useState(reversal||fundamental?"none":"5"),[density,setDensity]=useState("10");
   const [jobs,setJobs]=useState<Job[]>([]),[error,setError]=useState(""),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[notice,setNotice]=useState("");
   let params:ParameterRequest|null=null;
   try{params=validateParameterRequest({strategy_id:strategyId,initial_cash:Number(cash),holding_sessions:Number(holding),max_positions:Number(positions),exposure_cap_percent:Number(cap),stop_loss_percent:stop==="none"?null:Number(stop),min_reversal_signals:!reversal||density==="none"?null:Number(density)});}catch{}
@@ -41,10 +41,10 @@ export default function BacktestParameterWorkspace({strategyId}:{strategyId:Para
   }
   return <div className="backtest-config">
     <h3>自定义组合参数 · 研究版</h3>
-    <p>回测区间为2020–2025年，使用既定信号及历史交易费用假设。暂不支持修改日期、信号阈值或费用。仓位限制适用于买入时，不是强制再平衡上限。{fundamental?"基本面信号固定每20个交易日生成，持仓周期独立。退市现金选择权仅采用已记录的研究假设。":""}</p>
+    <p>回测区间为2020年7月至2025年12月，使用既定信号及历史交易费用假设。暂不支持修改日期、信号阈值或费用。仓位限制适用于买入时，不是强制再平衡上限。{fundamental?"基本面信号固定每20个交易日生成，持仓周期独立。退市现金选择权仅采用已记录的研究假设。":""}</p>
     <label>初始资金（元）<input type="number" min="10000" max="10000000" step="1" value={cash} onChange={e=>setCash(e.target.value)}/></label>
-    <label>持仓周期（交易日）<input type="number" min="5" max="20" step="1" value={holding} onChange={e=>setHolding(e.target.value)}/></label>
-    <label>最大持仓数<input type="number" min="1" max="10" step="1" value={positions} onChange={e=>setPositions(e.target.value)}/></label>
+    <label>持仓周期（交易日）<input type="number" min="5" max={netnet?250:20} step="1" value={holding} onChange={e=>setHolding(e.target.value)}/></label>
+    <label>最大持仓数<input type="number" min="1" max={netnet?20:10} step="1" value={positions} onChange={e=>setPositions(e.target.value)}/></label>
     <label>买入仓位上限<span className="backtest-select-shell"><select value={cap} onChange={e=>setCap(e.target.value)}>{[20,40,60,80,100].map(n=><option key={n} value={n}>{n}%</option>)}</select><ChevronDown className="backtest-select-chevron" size={15} aria-hidden="true"/></span></label>
     <label>止损比例<span className="backtest-select-shell"><select value={stop} onChange={e=>setStop(e.target.value)}><option value="none">不设止损</option>{Array.from({length:20},(_,i)=>i+1).map(n=><option key={n} value={n}>{n}%</option>)}</select><ChevronDown className="backtest-select-chevron" size={15} aria-hidden="true"/></span></label>
     {reversal&&<label>最低信号数量<span className="backtest-select-shell"><select value={density} onChange={e=>setDensity(e.target.value)}><option value="none">不限制</option>{[5,10,15,20].map(n=><option key={n} value={n}>{n}只</option>)}</select><ChevronDown className="backtest-select-chevron" size={15} aria-hidden="true"/></span></label>}
