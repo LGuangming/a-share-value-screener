@@ -59,3 +59,14 @@ class ConsumerTests(unittest.TestCase):
         self.assertNotEqual(m.job_id(p),self.id)
         self.assertEqual(m.validate(p),p)
         with self.assertRaises(ValueError):m.validate(dict(p,min_reversal_signals=10))
+
+    def test_netnet_long_range_and_legacy_identity(self):
+        p=dict(self.p,strategy_id="netnet_v1",min_reversal_signals=None)
+        self.assertEqual(m.engine_identity(p),(m.FUND_PROFILE,m.FUND_REVISION))
+        long=dict(p,holding_sessions=120,max_positions=15)
+        self.assertEqual(m.validate(long),long)
+        self.assertEqual(m.engine_identity(long),(m.NETNET_LONG_PROFILE,m.NETNET_LONG_REVISION))
+        self.assertNotEqual(m.job_id(p),m.job_id(long))
+        self.assertEqual(m.validate(dict(p,holding_sessions=250,max_positions=20))["holding_sessions"],250)
+        for q in (dict(p,holding_sessions=251),dict(p,max_positions=21),dict(long,strategy_id="quality_momentum_v0"),dict(long,strategy_id=m.TREND)):
+            with self.assertRaises(ValueError):m.validate(q)
