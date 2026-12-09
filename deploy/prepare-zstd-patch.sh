@@ -44,3 +44,29 @@ dpkg-deb -f "$deb" > /patch/var/lib/dpkg/status.d/libssl3t64
 cp /tmp/ssl-control/md5sums /patch/var/lib/dpkg/status.d/libssl3t64.md5sums
 (cd /patch && md5sum -c var/lib/dpkg/status.d/libssl3t64.md5sums)
 echo "PASS: signed repository libssl3t64 $ssl_version package payload and metadata"
+
+
+# DSA-6693-1: replace glibc and its matching dynamic loader as one package.
+# Use the signed APT index's SHA256 for the exact reviewed security version.
+# Never patch only the scanner metadata or mix the loader with another libc.
+libc_version='2.41-12+deb13u6'
+mkdir -p /tmp/libc-download
+cd /tmp/libc-download
+expected="$(apt-cache show "libc6:amd64=$libc_version" | awk '/^SHA256: / {print $2}' | sort -u)"
+printf '%s\n' "$expected" | grep -Ex '[a-f0-9]{64}'
+apt-get download "libc6:amd64=$libc_version"
+set -- ./*.deb
+test "$#" = 1
+deb="$1"
+test "$(dpkg-deb -f "$deb" Package)" = libc6
+test "$(dpkg-deb -f "$deb" Version)" = "$libc_version"
+test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+printf '%s  %s\n' "$expected" "$deb" | sha256sum -c -
+dpkg-deb -x "$deb" /patch
+dpkg-deb -e "$deb" /tmp/libc-control
+dpkg-deb -f "$deb" > /patch/var/lib/dpkg/status.d/libc6
+cp /tmp/libc-control/md5sums /patch/var/lib/dpkg/status.d/libc6.md5sums
+(cd /patch && md5sum -c var/lib/dpkg/status.d/libc6.md5sums)
+test -f /patch/usr/lib/x86_64-linux-gnu/libc.so.6
+test -f /patch/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+echo "PASS: signed repository libc6 $libc_version SHA256 $expected package payload and metadata"
