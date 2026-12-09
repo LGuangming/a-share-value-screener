@@ -1,7 +1,5 @@
 import Link from "next/link";
 import ResearchTabs from "@/components/research-tabs";
-import BacktestSeriesChart from "@/components/backtest-series-chart";
-import equitySource from "@/strategies/oos-2026-equity.json";
 import {CalendarDays,Info,TrendingUp,ArrowDownRight,Target,Scale} from "lucide-react";
 import source from "@/strategies/oos-2026-results.json";
 import equitySource from "@/strategies/oos-2026-series.json";
@@ -32,12 +30,6 @@ export default function BacktestOosResults({id}:{id:string}){
   const drawdown=curve.points.map(p=>{peak=Math.max(peak,p.equity);return {day:p.day,value:p.equity/peak-1};});
   const monthly:Record<string,{start:number;end:number}>={};let previous=100000;
   for(const p of curve.points){const month=p.day.slice(0,7);if(!monthly[month])monthly[month]={start:previous,end:p.equity};else monthly[month].end=p.equity;previous=p.equity;}
-  const raw=net?equitySource.netnet.series.netnet:equitySource.ma.series.frozen;
-  const original=equitySource.ma.series.original;
-  const points=(rows:(string|number)[][])=>rows.map(([day,value])=>({day:String(day),value:Number(value)/100000}));
-  const series=points(raw);
-  let peak=1;
-  const drawdown=series.map(p=>{peak=Math.max(peak,p.value);return {day:p.day,value:p.value/peak-1};});
   return <>
     <header className="bt-results-heading"><h2>2026年样本外验证</h2><span className="bt-research-tag"><Info size={13}/>研究版 · 未认证</span></header>
     <div className="bt-result-meta"><span><CalendarDays size={15}/>{date(report.start)} — {date(report.end)}</span><span>{report.sessions} 个交易日</span></div>
@@ -47,8 +39,6 @@ export default function BacktestOosResults({id}:{id:string}){
       {id:"equity",label:"净值",content:<><BacktestSeriesChart label="策略净值（初始资金=1）" kind="equity" points={curve.points.map(p=>({day:p.day,value:p.equity/100000}))}/>{!net&&<BacktestSeriesChart label="原始MA20/50对照净值" kind="equity" points={equitySource.series.original.points.map(p=>({day:p.day,value:p.equity/100000}))}/>}<div className="bt-chart-note">市场参考累计收益：{pct(benchmark)}。暂无已发布的市场日度净值序列。</div></>},
       {id:"drawdown",label:"回撤",content:<BacktestSeriesChart label="策略日度回撤" kind="drawdown" points={drawdown}/>},
       {id:"monthly",label:"月度收益",content:<div style={{overflowX:"auto"}}><table className="results-table"><thead><tr><th>月份</th><th>收益率</th><th>期末权益（元）</th></tr></thead><tbody>{Object.entries(monthly).map(([m,v])=><tr key={m}><td>{m}</td><td className={v.end>=v.start?"positive":"negative"}>{pct(v.end/v.start-1)}</td><td>{num(v.end)}</td></tr>)}</tbody></table><p>首月及末月按实际研究区间计算，非完整自然月。</p></div>},
-      {id:"equity",label:"净值",content:<><BacktestSeriesChart label={net?"Net-Net 样本外净值":"冻结MA20/50净值"} kind="equity" points={series}/>{!net&&<BacktestSeriesChart label="原始MA20/50净值" kind="equity" points={points(original)}/>}<div className="bt-chart-note"><Info size={14}/>仅显示实际研究净值序列；市场参考目前仅提供区间累计收益。</div></>},
-      {id:"drawdown",label:"回撤",content:<BacktestSeriesChart label="日度回撤" kind="drawdown" points={drawdown}/>},
       {id:"rules",label:"策略参数",content:<>
         <h3>{net?"冻结Net-Net策略":"冻结MA20/50改进版"}</h3>
         <div className="bt-result-meta">{net?"持仓120个交易日 · 15只 · 每20个交易日选股 · 不设固定止损":"持仓40个交易日 · 10只 · 不设固定止损 · 均线价差不超过5% · 市场MA50过滤"}</div>
