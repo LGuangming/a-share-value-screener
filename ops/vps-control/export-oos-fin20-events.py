@@ -3,7 +3,7 @@
 Pass the already-reviewed FIN20 snapshot and its exact manifest SHA256.
 Only the versions/calendar tables are read; no latest-only finance substitution.
 """
-import argparse,json,os,pwd,sys,tempfile,shutil,re,stat
+import argparse,json,os,pwd,sys,tempfile,shutil,re,stat,hashlib
 from datetime import date
 from pathlib import Path
 from collections import Counter,defaultdict
@@ -20,6 +20,47 @@ def trusted(p):
     need(p.resolve(strict=True)==p,"noncanonical trusted path")
     for x in (p,*p.parents):
         s=x.stat();need(s.st_uid==0 and not s.st_mode&0o022,"untrusted administrative path")
+def verified_copy(root,relative,dest,expected,size=None):
+    # Treat the shared archive as data, never executable input. Traverse each
+    # component without following symlinks, then authenticate the copied bytes.
+    rel=Path(relative)
+    need(not rel.is_absolute() and rel.parts and ".." not in rel.parts,"unsafe source relative path")
+    need(root.is_absolute() and ".." not in root.parts,"unsafe archive root")
+    need(re.fullmatch("[0-9a-f]{64}",expected) is not None,"invalid source digest")
+    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
+    directory=os.open("/",flags)
+    try:
+        for part in (*root.parts[1:],*rel.parts[:-1]):
+            fd=os.open(part,flags,dir_fd=directory);os.close(directory);directory=fd
+        fd=os.open(rel.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
+        with os.fdopen(fd,"rb") as src:
+            st=os.fstat(src.fileno())
+            need(stat.S_ISREG(st.st_mode),"source is not a regular file")
+            limit=64*1024*1024 if size is None else size
+            need(type(limit) is int and 0<st.st_size<=limit and (size is None or st.st_size==size),"source size mismatch")
+            target=dest/rel;target.parent.mkdir(parents=True,exist_ok=True)
+            h=hashlib.sha256();n=0
+            with target.open("xb") as out:
+                while chunk:=src.read(1024*1024):
+                    n+=len(chunk);need(n<=limit,"source grew during copy")
+                    h.update(chunk);out.write(chunk)
+            need(n==st.st_size and h.hexdigest()==expected,"copied source digest mismatch")
+    finally:os.close(directory)
+
+def stage_verified_archive(root,expected,dest):
+    verified_copy(root,"manifest.json",dest,expected)
+    m=read(dest/"manifest.json")
+    need(m["state"]=="financial_snapshot_staged_not_pit_certified" and m["pit_certified"] is False,"FIN20 schema")
+    seen=set()
+    for name in ("versions","calendar"):
+        for part in m["layers"]["ledger"]["tables"][name]["partitions"]:
+            for item in part["files"]:
+                rel=item["path"]
+                need(rel not in seen,"duplicate source path");seen.add(rel)
+                verified_copy(root,rel,dest,item["sha256"],item["bytes"])
+    need(seen,"no ledger source files")
+    return len(seen)
+
 def export(root,expected,stage):
     mp=root/"manifest.json";need(sha256(mp)==expected,"manifest identity")
     m=read(mp);need(m["state"]=="financial_snapshot_staged_not_pit_certified" and m["pit_certified"] is False,"FIN20 schema")
@@ -71,12 +112,16 @@ def export(root,expected,stage):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("snapshot",type=Path);p.add_argument("manifest_sha256");p.add_argument("--publish",action="store_true");a=p.parse_args()
     need(os.geteuid()==0 and re.fullmatch("[0-9a-f]{64}",a.manifest_sha256),"local administrator and pinned manifest")
-    root=a.snapshot;trusted(root);trusted(root/"manifest.json");trusted(SRC)
-    need(root.is_relative_to(Path("/opt/ashare/archive/a-share-backtest/financial_snapshots")),"only managed FIN20 snapshots")
+    root=a.snapshot;trusted(SRC)
+    need(root.is_absolute() and root.parent==Path("/opt/ashare/archive/a-share-backtest/financial_snapshots") and root.resolve(strict=True)==root,"only canonical managed FIN20 snapshots")
     need(not DEST.exists() and not DEST.is_symlink(),"existing immutable snapshot; inspect instead of overwrite")
     stage=Path(tempfile.mkdtemp(prefix=".oos-financial-",dir=DEST.parent))
     try:
-        report=export(root,a.manifest_sha256,stage)
+        with tempfile.TemporaryDirectory(prefix="ashare-fin20-verified-",dir="/root") as tmp:
+            private=Path(tmp);trusted(private)
+            n=stage_verified_archive(root,a.manifest_sha256,private)
+            print("VERIFIED_LEDGER_FILES:",n,flush=True)
+            report=export(private,a.manifest_sha256,stage)
         print(json.dumps(report,ensure_ascii=False,indent=2))
         required=("20250930","20251231","20260331","20260630","20260930")
         need(all(report["coverage"][k]["codes_by_period"].get(p,0)>0 for k in fs.FIELDS for p in required),"missing required report periods")
