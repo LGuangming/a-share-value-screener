@@ -92,3 +92,28 @@ class ConsumerTests(unittest.TestCase):
         self.assertEqual(m.verify_report(out,p),"a"*64)
         doc["actual_start"]=20231231;f.write_text(json.dumps(doc))
         with self.assertRaises(ValueError):m.verify_report(out,p)
+
+    def test_v4_installer_import_and_unit(self):
+        import subprocess,sys
+        base=path.parent
+        for name in ("upgrade-backtest-netnet-date-v4.py","upgrade-backtest-netnet-long-v3.py","upgrade-backtest-parameter-v2.py","activate-backtest-parameter-v1.py"):
+            compile((base/name).read_text(),name,"exec")
+        # Help imports the actual installer and its dependencies without administrative actions.
+        subprocess.run([sys.executable,"-I","-B",str(base/"upgrade-backtest-netnet-date-v4.py"),"--help"],check=True,capture_output=True)
+        spec=importlib.util.spec_from_file_location("date_installer",base/"upgrade-backtest-netnet-date-v4.py")
+        installer=importlib.util.module_from_spec(spec)
+        old=sys.dont_write_bytecode
+        try:
+            sys.dont_write_bytecode=True
+            spec.loader.exec_module(installer)
+        finally:sys.dont_write_bytecode=old
+        unit=installer.UNIT
+        lines=[x for x in unit.splitlines() if x.startswith("ExecStart=") and x!="ExecStart="]
+        self.assertEqual(len(lines),1)
+        cmd=lines[0]
+        for name in ("--engine","--fundamental-engine","--netnet-long-engine","--netnet-date-engine"):
+            self.assertEqual(cmd.split().count(name),1)
+        self.assertIn(str(installer.DEST/"consumer/backtest-parameter-consumer.py"),cmd)
+        self.assertIn("--netnet-date-engine "+str(installer.DEST/"engine"),cmd)
+        self.assertIn("ReadOnlyPaths="+str(installer.DEST),unit.splitlines())
+        self.assertEqual(installer.REV,m.NETNET_DATE_REVISION)
