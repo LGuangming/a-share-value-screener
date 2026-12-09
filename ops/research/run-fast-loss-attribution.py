@@ -153,6 +153,7 @@ def main():
             mf,sf,inputs=bt04.receipts(db,Path(cfg["market"]),Path(cfg["security"]),sessions)
             need(inputs==accepted["inputs"],"market identity")
             tech_hashes=bt05.signal_store(db,signal_root,source,sessions)
+            need(tech_hashes==accepted['signals'], 'technical signal identity')
             for part,(_,ds) in enumerate(bt04.expected(sessions).items()):
                 tech_rank=bt05.rankings(db,ds[0],ds[-1])
                 for day,bars,eligible,factors in bt05.partition_days(db,mf[part],sf[part],ds,ages,source["technical_config"]["min_listing_sessions"]):
@@ -161,13 +162,13 @@ def main():
                     audit["factor_missing"]+=sum(f is None or f<=0 for f in factors.values())
                     audit["eligible_rows"]+=len(eligible)
                     # Evaluate existing future endpoints before forming new close-time cohorts.
-                    for name,code,h,raw,adj in pending.pop(i,[]):
+                    for name,code,h,raw_entry,adj in pending.pop(i,[]):
                         q=group(name)["horizons"][h];q["due"]+=1
                         b=bars.get(code);f=factors.get(code)
                         if not valid_exit(b,f):
                             q["blocked_exit"]+=1;continue
                         r=b.open*f/adj-1
-                        q["usable"]+=1;q["sum"]+=r;q["raw_sum"]+=b.open/raw-1;q["wins"]+=r>0
+                        q["usable"]+=1;q["sum"]+=r;q["raw_sum"]+=b.open/raw_entry-1;q["wins"]+=r>0
                     for name,code in entries:
                         q=group(name);b=bars.get(code);f=factors.get(code)
                         if code not in eligible or not valid_entry(b,f):
