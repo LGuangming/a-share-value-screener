@@ -61,6 +61,46 @@ def stage_verified_archive(root,expected,dest):
     need(seen,"no ledger source files")
     return len(seen)
 
+# FIN19-compatible distinction: metadata differences are not financial
+# conflicts. Never merge complementary reports or guess a conflict winner.
+META={"ts_code","end_date","ann_date","f_ann_date","report_type","comp_type","end_type","update_flag"}
+def normalize_versions(rows,kind,stats):
+    groups=defaultdict(list);out=[]
+    for row in rows:
+        period,disclosed,status=fd.evidence(row,kind)
+        if not period or not disclosed or status=="non_consolidated_or_unknown":
+            out.append(row);continue
+        groups[(period,disclosed)].append(row)
+    for key,rs in groups.items():
+        if len(rs)==1:out.extend(rs);continue
+        values={};conflict=False;types={}
+        for row in rs:
+            for k in ("f_ann_date","comp_type","end_type"):
+                v=row.get(k)
+                if v is None or v=="":continue
+                v=str(v)
+                if k in types and types[k]!=v:conflict=True
+                types[k]=v
+            for k,v in row.items():
+                if k in META or v is None:continue
+                if k in values and (values[k]!=v or isinstance(v,bool)!=isinstance(values[k],bool)):
+                    conflict=True
+                else:values[k]=v
+        if conflict:
+            stats["non_null_value_or_identity_conflict"]+=1;out.extend(rs);continue
+        # Select a real existing record covering all available strategy inputs.
+        # Do not fill any field using another record.
+        required={k:values[k] for k in fs.FIELDS[kind] if k in values}
+        candidates=[r for r in rs if all(k in r and r[k] is not None and r[k]==v for k,v in required.items())
+            and all(str(r.get(k))==v for k,v in types.items())
+            and fd.evidence(r,kind)[2]=="candidate_not_pit_certified"]
+        if not candidates:
+            stats["no_complete_consistent_source_row"]+=1;out.extend(rs);continue
+        row=min(candidates,key=lambda r:(-sum(v is not None for k,v in r.items() if k not in META),json.dumps(r,sort_keys=True,separators=(",",":"),allow_nan=False)))
+        stats["consistent_existing_row_selected"]+=1;stats["equivalent_versions_removed"]+=len(rs)-1
+        out.append(row)
+    return out
+
 def export(root,expected,stage):
     mp=root/"manifest.json";need(sha256(mp)==expected,"manifest identity")
     m=read(mp);need(m["state"]=="financial_snapshot_staged_not_pit_certified" and m["pit_certified"] is False,"FIN20 schema")
@@ -86,11 +126,11 @@ def export(root,expected,stage):
         coverage={};exports={}
         for kind in fs.FIELDS:
             cur=db.execute("SELECT code,payload FROM read_parquet(?,hive_partitioning=false) WHERE api=? AND period >= '20240930' AND period <= '20260930' AND regexp_full_match(code,?) ORDER BY code,period,candidate_date,row_hash",[files["versions"],kind,bt04.MAIN_SQL])
-            counts=Counter();codes=defaultdict(set);last=None;rows=[];target=stage/(kind+"-events.jsonl")
+            counts=Counter();versions=Counter();codes=defaultdict(set);last=None;rows=[];target=stage/(kind+"-events.jsonl")
             with target.open("x") as f:
                 def flush(c,rs):
                     if not rs:return
-                    for available,period,disclosed,version,status,*metrics in fs.enriched_events(rs,kind,cal):
+                    for available,period,disclosed,version,status,*metrics in fs.enriched_events(normalize_versions(rs,kind,versions),kind,cal):
                         if available>date(2026,12,4) or available>cutoff:continue
                         record={"ts_code":c,"available":available.isoformat(),"period":period.isoformat() if period else None,"disclosed":disclosed.isoformat() if disclosed else None,"version":version,"status":status,**dict(zip(fs.FIELDS[kind],metrics))}
                         f.write(json.dumps(record,allow_nan=False,separators=(",",":"))+"\n")
@@ -101,10 +141,10 @@ def export(root,expected,stage):
                         if last is not None and c!=last:flush(last,rows);rows=[]
                         last=c;row=json.loads(payload);need(row["ts_code"]==c,"payload code");rows.append(row)
                 if last is not None:flush(last,rows)
-            coverage[kind]={"statuses":dict(counts),"codes_by_period":{p:len(v) for p,v in sorted(codes.items())}}
+            coverage[kind]={"statuses":dict(counts),"version_resolution":dict(versions),"codes_by_period":{p:len(v) for p,v in sorted(codes.items())}}
             exports[kind]={"path":target.name,"sha256":sha256(target),"rows":sum(counts.values())}
         need(sha256(mp)==expected and all(sha256(q)==h for q,h in seen.items()),"input drift")
-        report={"schema":"oos-fin20-financial-events-v1","formal_backtest_ready":False,"pit_certified":False,"source_manifest_sha256":expected,"source_cutoff":cutoff.isoformat(),"holdout_end":"2026-12-04","full_holdout_cutoff":cutoff>=date(2026,12,4),"coverage":coverage,"files":exports}
+        report={"schema":"oos-fin20-financial-events-v1","formal_backtest_ready":False,"pit_certified":False,"version_policy":"consistent_existing_source_row_no_merge_v1","source_manifest_sha256":expected,"source_cutoff":cutoff.isoformat(),"holdout_end":"2026-12-04","full_holdout_cutoff":cutoff>=date(2026,12,4),"coverage":coverage,"files":exports}
         write_new(stage/"snapshot-manifest.json",report)
     finally:db.close()
     return report
