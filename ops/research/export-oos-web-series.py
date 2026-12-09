@@ -27,7 +27,10 @@ def main():
                 peak=max(peak,v);dd=min(dd,v/peak-1)
             metrics=r["frozen_v2" if k=="frozen" else k]
             need(abs(rows[-1][1]/100000-1-metrics["total_return"])<1e-9 and abs(dd-metrics["max_drawdown"])<1e-9,"curve reconciliation")
-            curves[k]=series
+            months={}
+            for day,value in series.items():
+                months.setdefault("M"+day[:6],{})["D"+day]=value
+            curves[k]=months
         report[name]={"equity_detail_sha256":h,"sessions":count,"series":curves}
     write_new(OUT/"report.json",report)
 if __name__=="__main__":main()
