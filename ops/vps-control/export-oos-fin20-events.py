@@ -3,7 +3,7 @@
 Pass the already-reviewed FIN20 snapshot and its exact manifest SHA256.
 Only the versions/calendar tables are read; no latest-only finance substitution.
 """
-import argparse,json,os,pwd,sys,tempfile,shutil,re
+import argparse,json,os,pwd,sys,tempfile,shutil,re,stat
 from datetime import date
 from pathlib import Path
 from collections import Counter,defaultdict
@@ -16,10 +16,12 @@ DEST=Path("/var/lib/ashare-research-work/oos-2026-financial-events-v1")
 def need(ok,msg):
     if not ok:raise ValueError(msg)
 def read(p):return json.loads(p.read_text())
-def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument("snapshot",type=Path);p.add_argument("manifest_sha256");a=p.parse_args()
-    need(os.geteuid()==0 and re.fullmatch("[0-9a-f]{64}",a.manifest_sha256),"local administrator and pinned manifest")
-    root=a.snapshot.resolve(strict=True);mp=root/"manifest.json";need(sha256(mp)==a.manifest_sha256,"manifest identity")
+def trusted(p):
+    need(p.resolve(strict=True)==p,"noncanonical trusted path")
+    for x in (p,*p.parents):
+        s=x.stat();need(s.st_uid==0 and not s.st_mode&0o022,"untrusted administrative path")
+def export(root,expected,stage):
+    mp=root/"manifest.json";need(sha256(mp)==expected,"manifest identity")
     m=read(mp);need(m["state"]=="financial_snapshot_staged_not_pit_certified" and m["pit_certified"] is False,"FIN20 schema")
     cutoff=date.fromisoformat(m["asof"]);need(cutoff>=date(2026,10,31),"financial source too old")
     layer=m["layers"]["ledger"];files={};seen={}
@@ -28,10 +30,10 @@ def main():
         for part in t["partitions"]:
             for item in part["files"]:
                 q=root/item["path"]
-                need(q.is_relative_to(root) and q.resolve()==q and q.is_file() and sha256(q)==item["sha256"],"FIN20 source file")
+                need(q.is_relative_to(root) and q.resolve()==q and q.is_file() and q.stat().st_size==item["bytes"] and sha256(q)==item["sha256"],"FIN20 source file")
                 need(q not in seen,"duplicate file");seen[q]=item["sha256"];ps.append(str(q))
         need(ps,"missing ledger table");files[table]=ps
-    stage=Path(tempfile.mkdtemp(prefix=".oos-financial-",dir=DEST.parent));db=bt04.connect(stage)
+    db=bt04.connect(stage)
     try:
         for t in files:
             n=db.execute("SELECT count(*) FROM read_parquet(?,hive_partitioning=false)",[files[t]]).fetchone()[0]
@@ -60,15 +62,36 @@ def main():
                 if last is not None:flush(last,rows)
             coverage[kind]={"statuses":dict(counts),"codes_by_period":{p:len(v) for p,v in sorted(codes.items())}}
             exports[kind]={"path":target.name,"sha256":sha256(target),"rows":sum(counts.values())}
-        need(sha256(mp)==a.manifest_sha256 and all(sha256(q)==h for q,h in seen.items()),"input drift")
-        report={"schema":"oos-fin20-financial-events-v1","formal_backtest_ready":False,"pit_certified":False,"source_manifest_sha256":a.manifest_sha256,"source_cutoff":cutoff.isoformat(),"holdout_end":"2026-12-04","full_holdout_cutoff":cutoff>=date(2026,12,4),"coverage":coverage,"files":exports}
+        need(sha256(mp)==expected and all(sha256(q)==h for q,h in seen.items()),"input drift")
+        report={"schema":"oos-fin20-financial-events-v1","formal_backtest_ready":False,"pit_certified":False,"source_manifest_sha256":expected,"source_cutoff":cutoff.isoformat(),"holdout_end":"2026-12-04","full_holdout_cutoff":cutoff>=date(2026,12,4),"coverage":coverage,"files":exports}
         write_new(stage/"snapshot-manifest.json",report)
     finally:db.close()
-    need(not DEST.exists(),"existing immutable snapshot; inspect instead of overwrite")
+    return report
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("snapshot",type=Path);p.add_argument("manifest_sha256");p.add_argument("--publish",action="store_true");a=p.parse_args()
+    need(os.geteuid()==0 and re.fullmatch("[0-9a-f]{64}",a.manifest_sha256),"local administrator and pinned manifest")
+    root=a.snapshot;trusted(root);trusted(root/"manifest.json");trusted(SRC)
+    need(root.is_relative_to(Path("/opt/ashare/archive/a-share-backtest/financial_snapshots")),"only managed FIN20 snapshots")
+    need(not DEST.exists() and not DEST.is_symlink(),"existing immutable snapshot; inspect instead of overwrite")
+    stage=Path(tempfile.mkdtemp(prefix=".oos-financial-",dir=DEST.parent))
+    try:
+        report=export(root,a.manifest_sha256,stage)
+        print(json.dumps(report,ensure_ascii=False,indent=2))
+        required=("20250930","20251231","20260331","20260630","20260930")
+        need(all(report["coverage"][k]["codes_by_period"].get(p,0)>0 for k in fs.FIELDS for p in required),"missing required report periods")
+        if not a.publish:
+            print("PREFLIGHT ONLY; no research snapshot installed");return
+        install(stage)
+    finally:
+        if stage.exists():shutil.rmtree(stage)
+
+def install(stage):
+    need(not DEST.exists() and not DEST.is_symlink(),"existing immutable snapshot; inspect instead of overwrite")
     gid=pwd.getpwnam("ashare-research").pw_gid
     for item in stage.iterdir():
         need(item.is_file() and not item.is_symlink(),"unexpected staging file")
         os.chown(item,0,gid);item.chmod(0o440)
     os.chown(stage,0,gid);stage.chmod(0o550);stage.rename(DEST)
-    print(json.dumps(report,ensure_ascii=False,indent=2))
+    print("FIN20 EVENTS INSTALLED")
 if __name__=="__main__":main()
