@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Replay actual VPS receipts, reject manipulated metrics and preserve dates."""
-import json,os
+import json,os,sys
 from pathlib import Path
+# Generic worker invokes Python in isolated mode; explicitly load reviewed source.
+sys.path.insert(0,str(Path(os.environ["ASHARE_SOURCE_ROOT"])/"ops/research"))
 from oos_netnet_date_projection import project,sha
 
 BASE=Path("/var/lib/ashare-generic-research-work")
