@@ -18,6 +18,7 @@ async function bounded(req:NextRequest){
 function queueFailure(e:unknown){
   if(e instanceof QueueError){
     if(["QUEUE_BUSY","QUEUE_FULL","QUEUE_HISTORY_FULL"].includes(e.code))return reply({error:e.code},429);
+    if(e.code==="OOS_QUEUE_DISABLED")return reply({error:e.code},503);
     if(e.code==="INVALID_JOB_ID")return reply({error:e.code},400);
   }
   return reply({error:"QUEUE_UNAVAILABLE"},503);
