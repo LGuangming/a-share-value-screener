@@ -71,7 +71,9 @@ test("screening methods are per strategy and carry explicit research limitations
   for(const id of ["netnet_v1","ma_trend_research_v0","oversold_reversion_v0","quality_momentum_v0"]){
     assert.ok(method.includes(id),"Missing strategy guide: "+id);
   }
-  assert.match(method,/策略尚未正式实现|研究规则|计划开发|尚未/);
+  assert.match(method,/历史时点股票池另行验收/);
+  assert.match(method,/20日调仓仅为待回测参数/);
+  assert.doesNotMatch(method,/研究版|未正式认证/);
 });
 
 test("loading and screen errors do not pretend the saved Net-Net results are zero",()=>{
@@ -724,7 +726,8 @@ test("investor-facing pages omit internal implementation descriptions but keep r
   assert.match(sw,/router\.refresh\(\)/);
   assert.doesNotMatch(result,/源摘要 SHA-256：|<pre[ >]/);
   assert.match(result,/下载完整回测参数与来源记录/);
-  assert.match(result,/尚未完成正式认证/);
+  assert.match(result,/正式回测认证尚未完成/);
+  assert.doesNotMatch(result,/研究版|未认证/);
   assert.match(result,/r\.limitations\.map/);
   assert.doesNotMatch(jobs,/状态按实际回执更新|状态原因：\{j.error_code\}/);
   assert.doesNotMatch(center,/不重新读取行情分区|最近数据库任务/);
