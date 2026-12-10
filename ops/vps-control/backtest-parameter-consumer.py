@@ -27,10 +27,15 @@ NETNET_LONG_PROFILE="netnet_long_horizon_2020_2025_v3"
 NETNET_DATE_PROFILE="netnet_history_date_range_v4"
 NETNET_DATE_REVISION="7eba195cd5f5ef9c8226618fe6c7048158cedf9f"
 NETNET_DATE_ENTRY="ops/research/run-netnet-history-date-range.py"
+NETNET_OOS_PROFILE="netnet_oos_date_proxy_v5"
+NETNET_OOS_REVISION="af8b9996950d314c79612a20dc3ec8b7f830d95b"
+NETNET_OOS_ENTRY="ops/research/run-oos-netnet-date-projected.py"
+def oos_date(p):return p.get("start_date","")>="2026-01-05"
 def long_netnet(p):
     return p["strategy_id"]=="netnet_v1" and (p["holding_sessions"]>20 or p["max_positions"]>10)
 FUND={"netnet_v1":"NETNET","quality_momentum_v0":"QUALITY"}
 def engine_identity(p):
+    if oos_date(p):return (NETNET_OOS_PROFILE,NETNET_OOS_REVISION)
     if "start_date" in p:return (NETNET_DATE_PROFILE,NETNET_DATE_REVISION)
     if long_netnet(p):return (NETNET_LONG_PROFILE,NETNET_LONG_REVISION)
     return (FUND_PROFILE,FUND_REVISION) if p["strategy_id"] in FUND else (PROFILE,REVISION)
@@ -61,7 +66,8 @@ def validate(p):
         for k in ("start_date","end_date"):
             require(type(p[k]) is str and re.fullmatch(r"\d{4}-\d{2}-\d{2}",p[k]) is not None,"DATE_FORMAT")
             require(date.fromisoformat(p[k]).isoformat()==p[k],"DATE_FORMAT")
-        require("2020-07-01"<=p["start_date"]<p["end_date"]<="2025-12-31","DATE_RANGE")
+        require("2020-07-01"<=p["start_date"]<p["end_date"]<="2025-12-31" or "2026-01-05"<=p["start_date"]<p["end_date"]<="2026-11-27","DATE_RANGE")
+        if oos_date(p):require([p[k] for k in FIELDS[1:]]==[100000,120,15,100,None,None],"OOS_FROZEN_PARAMETERS")
     require(p["strategy_id"] in (TREND,REVERSAL,*FUND),"STRATEGY")
     require(integer(p["initial_cash"],10000,10000000) and integer(p["holding_sessions"],5,250 if p["strategy_id"]=="netnet_v1" else 20)
             and integer(p["max_positions"],1,20 if p["strategy_id"]=="netnet_v1" else 10),"RANGE")
@@ -72,6 +78,7 @@ def validate(p):
     return {k:p[k] for k in FIELDS+ (("start_date","end_date") if dated else ())}
 
 def arguments(p):
+    if oos_date(p):return ["run",p["start_date"],p["end_date"]]
     return ["run",*[str(p[k]) if p[k] is not None else "none" for k in FIELDS],*([p["start_date"],p["end_date"]] if "start_date" in p else [])]
 
 def job_id(p):
@@ -80,12 +87,12 @@ def job_id(p):
 def now():
     return datetime.now(timezone.utc).isoformat()
 
-def read_json(path):
+def read_json(path,max_size=MAX):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,"rb") as f:
         s=os.fstat(f.fileno())
-        require(stat.S_ISREG(s.st_mode) and 0<s.st_size<=MAX,"UNSAFE_FILE")
-        data=f.read(MAX+1)
+        require(stat.S_ISREG(s.st_mode) and 0<s.st_size<=max_size,"UNSAFE_FILE")
+        data=f.read(max_size+1)
         require(len(data)==s.st_size,"FILE_CHANGED")
     return json.loads(data)
 
@@ -131,7 +138,23 @@ def expected_params(p):
             "stop_loss_rate":None if p["stop_loss_percent"] is None else p["stop_loss_percent"]/100,
             "min_reversal_signals":p["min_reversal_signals"]}
 
+def verified_oos(out,p):
+    d=read_json(out/"report.json")
+    require(d["status"]=="OOS_DATE_RUN_AND_PROJECT_PASS" and d["formal_backtest_ready"] is False,"OOS_REPORT_STATE")
+    require(d["requested_start"]==int(p["start_date"].replace("-","")) and d["requested_end"]==int(p["end_date"].replace("-","")) and integer(d["sessions"],20,218),"OOS_REPORT_SCOPE")
+    for name,key in (("oos-date-result.json","projection_sha256"),("engine-report.json","source_report_sha256"),("proxy-equity.json","source_equity_sha256")):
+        f=out/name
+        require(f.is_file() and not f.is_symlink(),"OOS_FILE")
+        with f.open("rb") as src:require(hashlib.file_digest(src,"sha256").hexdigest()==d[key],"OOS_DIGEST")
+    r=read_json(out/"oos-date-result.json",8*1024*1024)
+    require(r["schema"]=="ashare-oos-date-proxy-result-v1" and r["strategy_id"]=="netnet_v1" and r["formal_backtest_ready"] is False,"OOS_RESULT_STATE")
+    require(r["requested_start"]==p["start_date"] and r["requested_end"]==p["end_date"] and r["sessions"]==d["sessions"] and r["initial_cash"]==100000 and r["holding_sessions"]==120 and r["max_positions"]==15 and r["stop_loss_rate"] is None,"OOS_RESULT_SCOPE")
+    require(r["source_report_sha256"]==d["source_report_sha256"] and r["source_equity_sha256"]==d["source_equity_sha256"],"OOS_RESULT_IDENTITY")
+    require(all(r["metrics"][k]==d[k] for k in ("total_return","max_drawdown")),"OOS_RESULT_METRICS")
+    return d["projection_sha256"],r
+
 def verify_report(out,p):
+    if oos_date(p):return verified_oos(out,p)[0]
     d=read_json(out/"report.json")
     if "start_date" in p:
         require(d["status"]=="NETNET_CUSTOM_DATE_RANGE_RESEARCH" and d["formal_backtest_ready"] is False,"DATE_REPORT_STATE")
@@ -156,7 +179,7 @@ def verify_report(out,p):
     require(set(("total_return","annualized_return","max_drawdown","closed_trades"))<=set(d["metrics"]),"REPORT_METRICS")
     return d["run_id"]
 
-def execute(engine,python,research,out,p,fundamental_engine=None,long_engine=None,date_engine=None):
+def execute(engine,python,research,out,p,fundamental_engine=None,long_engine=None,date_engine=None,oos_engine=None):
     fundamental=p["strategy_id"] in FUND
     if fundamental:
         selected=long_engine if long_netnet(p) else fundamental_engine
@@ -164,7 +187,10 @@ def execute(engine,python,research,out,p,fundamental_engine=None,long_engine=Non
         engine=selected
     entry=FUND_ENTRY if fundamental else ENTRY
     args=arguments(p)
-    if "start_date" in p:
+    if oos_date(p):
+        require(oos_engine is not None,"OOS_ENGINE_DISABLED")
+        engine=oos_engine;entry=NETNET_OOS_ENTRY;args=args[1:]
+    elif "start_date" in p:
         require(date_engine is not None,"DATE_ENGINE_DISABLED")
         engine=date_engine;entry=NETNET_DATE_ENTRY;args=args[1:]
     env={"PATH":"/usr/bin:/bin","ASHARE_SOURCE_ROOT":str(engine),"ASHARE_JOB_OUTPUT":str(out),
@@ -175,6 +201,9 @@ def execute(engine,python,research,out,p,fundamental_engine=None,long_engine=Non
                    stderr=subprocess.DEVNULL,timeout=1800,check=True)
 
 def project(out,p,i,rid,target):
+    if oos_date(p):
+        actual,r=verified_oos(out,p);require(actual==rid,"OOS_RUN_ID")
+        return publish_projection(target,i,rid,r)
     # Same reviewed P0 normalizer, applied to one explicitly selected completed run.
     spec=importlib.util.spec_from_file_location("publication",Path(__file__).with_name("export-fundamental-backtest-research.py" if p["strategy_id"] in FUND else "export-backtest-research.py"))
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
@@ -188,6 +217,9 @@ def project(out,p,i,rid,target):
     expected=expected_params(p)
     require(r["initial_cash"]==expected["initial_cash"] and all(r["config"][k]==expected[k] for k in ("initial_cash","holding_sessions","max_positions","stop_loss_rate")),"PROJECTION_CONFIG")
     require(r["policy"].get("exposure_cap",1)==expected["exposure_cap"] and r["policy"].get("min_reversal_signals")==expected["min_reversal_signals"],"PROJECTION_POLICY")
+    return publish_projection(target,i,rid,r)
+
+def publish_projection(target,i,rid,r):
     payload=json.dumps({"schema":"ashare-backtest-job-result-v1","job_id":i,"run_id":rid,"formal_backtest_ready":False,"result":r},ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
     require(len(payload)<=8*1024*1024,"PROJECTION_SIZE")
     fd,name=tempfile.mkstemp(prefix=".result-",dir=target.parent)
@@ -250,6 +282,7 @@ def main():
     p.add_argument("--fundamental-engine",type=Path)
     p.add_argument("--netnet-long-engine",type=Path)
     p.add_argument("--netnet-date-engine",type=Path)
+    p.add_argument("--netnet-oos-engine",type=Path)
     a=p.parse_args()
     # Administrative configuration only. Never expose these arguments through HTTP.
     require(os.geteuid()!=0,"RUN_AS_UNPRIVILEGED_USER")
@@ -261,6 +294,8 @@ def main():
     if long_engine:require((long_engine/FUND_ENTRY).is_file(),"NETNET_LONG_RUNTIME")
     date_engine=safe_dir(a.netnet_date_engine) if a.netnet_date_engine else None
     if date_engine:require((date_engine/NETNET_DATE_ENTRY).is_file(),"NETNET_DATE_RUNTIME")
-    print(consume(root,engine,a.python,research,runner=lambda e,py,re,o,p:execute(e,py,re,o,p,fund,long_engine,date_engine),storage_guard=True))
+    oos_engine=safe_dir(a.netnet_oos_engine) if a.netnet_oos_engine else None
+    if oos_engine:require((oos_engine/NETNET_OOS_ENTRY).is_file(),"NETNET_OOS_RUNTIME")
+    print(consume(root,engine,a.python,research,runner=lambda e,py,re,o,p:execute(e,py,re,o,p,fund,long_engine,date_engine,oos_engine),storage_guard=True))
 
 if __name__=="__main__":main()
