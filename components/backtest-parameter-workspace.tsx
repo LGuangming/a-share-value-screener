@@ -41,8 +41,8 @@ export default function BacktestParameterWorkspace({strategyId,oosMode=false}:{s
     finally{setBusy(false);}
   }
   return <div className="backtest-config backtest-parameter-workspace">
-    <h3>{oosMode?"自定义样本外日期 · 冻结参数":"自定义组合参数 · 研究版"}</h3>
-    {oosMode?<p className="bt-param-note">仅支持2026-01-05至2026-11-27，区间至少20个交易日。固定10万元、120日、15只、100%仓位上限、不设止损；独立建仓，复权价格代理，未认证。</p>:<p className="bt-param-note">回测区间为2020年7月至2025年12月，使用既定信号及历史交易费用假设。{netnet?"Net-Net支持自定义历史起止日期。":"当前策略使用固定历史区间。"}暂不支持修改信号阈值或费用。仓位限制适用于买入时，不是强制再平衡上限。{fundamental?"基本面信号固定每20个交易日生成，持仓周期独立。退市现金选择权仅采用已记录的研究假设。":""}</p>}
+    <h3>{oosMode?"自定义样本外日期 · 冻结参数":"自定义组合参数"}</h3>
+    {oosMode?<p className="bt-param-note">仅支持2026-01-05至2026-11-27，区间至少20个交易日。固定10万元、120日、15只、100%仓位上限、不设止损；独立建仓，采用复权价格代理。</p>:<p className="bt-param-note">回测区间为2020年7月至2025年12月，使用既定信号及历史交易费用假设。{netnet?"Net-Net支持自定义历史起止日期。":"当前策略使用固定历史区间。"}暂不支持修改信号阈值或费用。仓位限制适用于买入时，不是强制再平衡上限。{fundamental?"基本面信号固定每20个交易日生成，持仓周期独立。退市现金选择权仅采用已记录的研究假设。":""}</p>}
     {netnet&&<>{!oosMode&&<label className="bt-param-checkbox"><input type="checkbox" checked={customDates} onChange={e=>setCustomDates(e.target.checked)}/><span>自定义历史日期</span></label>}{customDates&&<><label>开始日期<input type="date" min={oosMode?"2026-01-05":"2020-07-01"} max={endDate} value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>结束日期<input type="date" min={startDate} max={oosMode?"2026-11-27":"2025-12-31"} value={endDate} onChange={e=>setEndDate(e.target.value)}/></label><p className="bt-param-note">区间至少20个交易日，按所选起点独立建仓，沿用历史信号生成日历。</p></>}</>}
     {!oosMode&&<><label>初始资金（元）<input type="number" min="10000" max="10000000" step="1" value={cash} onChange={e=>setCash(e.target.value)}/></label>
     <label>持仓周期（交易日）<input type="number" min="5" max={netnet?250:20} step="1" value={holding} onChange={e=>setHolding(e.target.value)}/></label>
