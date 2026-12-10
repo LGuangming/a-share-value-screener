@@ -474,7 +474,8 @@ button.stress-stat-action:focus-visible{outline:2px solid var(--accent);outline-
 /* Backtest dashboard: scoped to the research workspace; preserve data and status contracts. */
 .backtest-workspace {grid-template-columns:minmax(260px,320px) minmax(0,1fr);align-items:start;}
 .bt-strategy-context.strategy-selected{background:var(--surface);border:0;border-radius:0;padding:10px 0 0;margin:12px 0 0;border-top:1px solid var(--border);}
-.bt-strategy-context.strategy-selected p{font-size:12px;min-height:0;margin:5px 0 8px;}
+.bt-strategy-context.strategy-selected p,.backtest-parameter-workspace .bt-param-note{font-family:inherit;font-size:12px;font-weight:400;line-height:1.65;color:var(--muted);letter-spacing:normal;}
+.bt-strategy-context.strategy-selected p{min-height:0;margin:5px 0 8px;}
 .bt-results-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
 .bt-results-heading h2{margin:0;}
 .bt-research-tag{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border);padding:4px 7px;border-radius:4px;font-size:11px;color:var(--muted);}
@@ -594,7 +595,8 @@ html[data-theme=dark] .bt-monthly .bt-heat-negative{color:#f08e85;}
 .backtest-parameter-workspace .backtest-select-shell {background:var(--surface);}
 .backtest-parameter-workspace .bt-param-checkbox {flex-direction:row;align-items:center;gap:8px;min-height:30px;cursor:pointer;}
 .backtest-parameter-workspace .bt-param-checkbox input[type="checkbox"] {appearance:auto;width:16px;height:16px;flex:0 0 16px;margin:0;padding:0;accent-color:var(--accent);}
-.backtest-parameter-workspace .bt-param-note,.backtest-parameter-workspace .bt-param-status {margin:0;font-size:12px;line-height:1.65;color:var(--muted);overflow-wrap:anywhere;}
+.backtest-parameter-workspace .bt-param-note,.backtest-parameter-workspace .bt-param-status {margin:0;overflow-wrap:anywhere;}
+.backtest-parameter-workspace .bt-param-status {font-size:12px;line-height:1.65;color:var(--muted);}
 .backtest-parameter-workspace .bt-param-status:empty {display:none;}
 .backtest-parameter-workspace .filter-button {font-size:13px;font-weight:600;min-height:38px;}
 .backtest-parameter-workspace .bt-param-history-heading {margin-top:6px;padding-top:12px;border-top:1px solid var(--border);}
