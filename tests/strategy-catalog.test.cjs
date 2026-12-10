@@ -93,3 +93,14 @@ test("V5 OOS browser contract matches actual VPS job and rejects parameter chang
   assert.match(file("app/backtest/page.tsx"),/readOosDateResult\(selectedJob\)/);
   assert.match(file("components/backtest-parameter-workspace.tsx"),/isOosDate\(j.parameters\)===oosMode/);
 });
+
+test("backtest parameter typography isolates native checkbox from full-width inputs",()=>{
+  const css=file("app/theme-orange.css"),ui=file("components/backtest-parameter-workspace.tsx");
+  assert.match(ui,/className="backtest-config backtest-parameter-workspace"/);
+  assert.match(ui,/className="bt-param-checkbox"><input type="checkbox"/);
+  assert.match(ui,/className="bt-param-job-header"/);
+  assert.doesNotMatch(css,/\.backtest-config input\s*\{/);
+  assert.match(css,/\.bt-param-checkbox input\[type="checkbox"\]\s*\{[^}]*width:16px;height:16px/);
+  assert.match(css,/\.backtest-parameter-workspace input:not\(\[type="checkbox"\]\),\.backtest-parameter-workspace \.backtest-select-shell select\s*\{[^}]*font-size:14px/);
+  assert.match(css,/\.backtest-parameter-workspace \.backtest-select-shell\s*\{background:var\(--surface\)/);
+});
