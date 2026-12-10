@@ -54,6 +54,7 @@ jobs:
           PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_oos_dividend_handoff.py
           python -m py_compile ops/research/audit-bt05-oos-full-dividend-residuals.py
           python -m py_compile ops/research/audit-bt05-oos-gap-rounding.py
+          python -m py_compile ops/research/build-bt05-oos-action-candidate-ledgers.py
           python -m compileall -q backend/value_screener
           PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_bt05_rights_stress.py
 
