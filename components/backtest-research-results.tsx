@@ -25,9 +25,9 @@ export default function BacktestResearchResults({result:r}:{result:ResearchResul
   const m=r.metrics;
   const trades=r.trades.slice(-200).reverse();
   return <>
-    <header className="bt-results-heading"><h2>回测绩效</h2><span className="bt-research-tag"><Info size={13}/>研究版 · 未认证</span></header>
+    <header className="bt-results-heading"><h2>回测绩效</h2></header>
     <div className="bt-result-meta"><span><CalendarDays size={15}/>{r.actual_first_day} — {r.actual_last_day}</span><span><Clock size={15}/>{num(r.sessions)} 个交易日</span></div>
-    <div className="bt-research-note"><Info size={15}/><span>实际历史回测，仅供策略研究；尚未完成正式认证，不构成投资建议。历史数据、费用及公司行为存在未认证限制。</span></div>
+    <div className="bt-research-note"><Info size={15}/><span>历史回测基于既定数据、交易费用及公司行为假设；正式回测认证尚未完成，不构成投资建议。</span></div>
     <div className="bt-primary-metrics">
       {[{label:"累计收益率",value:pct(m.total_return),Icon:TrendingUp,kind:m.total_return==null?"":m.total_return<0?"negative":m.total_return>0?"positive":""},{label:"年化收益率",value:pct(m.annualized_return),Icon:ChartNoAxesCombined,kind:m.annualized_return==null?"":m.annualized_return<0?"negative":m.annualized_return>0?"positive":""},{label:"最大回撤",value:pct(m.max_drawdown),Icon:ArrowDownRight,kind:"risk"},{label:"经济盈亏因子",value:num(m.economic_profit_factor),Icon:Scale,kind:""}].map(({label,value,Icon,kind})=><div className="bt-kpi" key={label}><span><Icon size={15}/>{label}</span><strong className={kind}>{value}</strong></div>)}
     </div>
