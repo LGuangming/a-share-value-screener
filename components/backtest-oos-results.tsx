@@ -31,7 +31,7 @@ export default function BacktestOosResults({id}:{id:string}){
   const monthly:Record<string,{start:number;end:number}>={};let previous=100000;
   for(const p of curve.points){const month=p.day.slice(0,7);if(!monthly[month])monthly[month]={start:previous,end:p.equity};else monthly[month].end=p.equity;previous=p.equity;}
   return <>
-    <header className="bt-results-heading"><h2>2026年样本外验证</h2><span className="bt-research-tag"><Info size={13}/>研究版 · 未认证</span></header>
+    <header className="bt-results-heading"><h2>2026年样本外验证</h2></header>
     <div className="bt-result-meta"><span><CalendarDays size={15}/>{date(report.start)} — {date(report.end)}</span><span>{report.sessions} 个交易日</span></div>
     <div className="bt-research-note"><Info size={15}/><span>使用固定参数、独立初始资金10万元及复权价格代理。并非正式现金流水回测；不得据此反向挑选2026年最佳参数。{net?"财务来源截至2026-11-28，尚未覆盖完整计划区间。":"原版与冻结改进版使用同一市场参考。"}市场参考为研究股票池等权序列，并非官方指数。</span></div>
     <MetricsPanel m={primary} benchmark={benchmark}/>
@@ -46,7 +46,7 @@ export default function BacktestOosResults({id}:{id:string}){
         {!net&&<><h3>原始MA20/50对照</h3><p>持仓10个交易日 · 5只 · 5%止损</p><MetricsPanel m={source.ma.report.original} benchmark={benchmark}/></>}
       </>},
       ...(net?[{id:"coverage",label:"财务覆盖",content:<div style={{overflowX:"auto"}}><table className="results-table"><thead><tr><th>选股日</th><th>合格股票</th><th>财务可用</th><th>覆盖率</th><th>信号数</th></tr></thead><tbody>{Object.entries(source.netnet.report.rebalance_coverage).map(([d,r])=><tr key={d}><td>{date(Number(d))}</td><td>{num(r.eligible)}</td><td>{num(r.financial_ready)}</td><td>{pct(r.financial_ready/r.eligible)}</td><td>{r.signals}</td></tr>)}</tbody></table></div>}]:[]),
-      {id:"evidence",label:"数据限制",content:<><p>历史财务版本发布时间、ST历史状态及公司行为尚未正式认证；未将缺失分红假定为零。</p><p>市场数据和交易费用均采用研究口径，不能与2020–2025年现金流水研究结果直接拼接。</p><Link className="inline-link" href={doc.source} target="_blank" rel="noreferrer">查看回测来源回执</Link><details className="bt-result-evidence"><summary>来源校验值</summary><p>执行版本：{doc.revision}</p><p style={{overflowWrap:"anywhere"}}>结果归档SHA256：{doc.archive_sha256}</p><p style={{overflowWrap:"anywhere"}}>净值序列SHA256：{curve.detail_sha256}</p><Link href={curve.source} target="_blank" rel="noreferrer" className="inline-link">查看净值序列核验回执</Link></details></>},
+      {id:"evidence",label:"数据限制",content:<><p>历史财务版本发布时间、ST历史状态及公司行为仍有待进一步核验；未将缺失分红假定为零。</p><p>市场数据和交易费用均采用研究口径，不能与2020–2025年现金流水研究结果直接拼接。</p><Link className="inline-link" href={doc.source} target="_blank" rel="noreferrer">查看回测来源回执</Link><details className="bt-result-evidence"><summary>来源校验值</summary><p>执行版本：{doc.revision}</p><p style={{overflowWrap:"anywhere"}}>结果归档SHA256：{doc.archive_sha256}</p><p style={{overflowWrap:"anywhere"}}>净值序列SHA256：{curve.detail_sha256}</p><Link href={curve.source} target="_blank" rel="noreferrer" className="inline-link">查看净值序列核验回执</Link></details></>},
     ]}/>
   </>;
 }

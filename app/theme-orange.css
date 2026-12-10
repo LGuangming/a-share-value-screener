@@ -301,7 +301,7 @@ h1 {font-size:25px;line-height:1.35;letter-spacing:-.025em;font-weight:700;margi
 .backtest-config {display:grid;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--border);}
 .backtest-config h3 {font-size:14px;margin:0 0 2px;}
 .backtest-config label {display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted);}
-.backtest-config input {width:100%;height:34px;border:1px solid var(--border);border-radius:4px;background:white;color:var(--ink);padding:6px 9px;font:inherit;font-variant-numeric:tabular-nums;}
+.backtest-config input:not([type="checkbox"]) {width:100%;height:34px;border:1px solid var(--border);border-radius:4px;background:white;color:var(--ink);padding:6px 9px;font:inherit;font-variant-numeric:tabular-nums;}
 .config-universe {color:var(--ink);line-height:1.5;}
 .backtest-config .filter-button:disabled {opacity:.45;cursor:not-allowed;}
 .backtest-results-panel .backtest-empty {min-height:250px;background:repeating-linear-gradient(to bottom,transparent,transparent 49px,#f2f3f4 49px,#f2f3f4 50px);}
@@ -467,14 +467,15 @@ button.stress-stat-action:focus-visible{outline:2px solid var(--accent);outline-
 .backtest-select-meta {color:var(--muted);font-size:11px;line-height:1.5;padding-right:22px;pointer-events:none;}
 .backtest-strategy-select select {position:static;}
 .backtest-strategy-select select:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
-.backtest-config input {height:42px;border-radius:8px;padding:9px 12px;}
+.backtest-config input:not([type="checkbox"]) {height:42px;border-radius:8px;padding:9px 12px;}
 .backtest-config input:focus-visible {outline:2px solid var(--accent);outline-offset:1px;}
 @media(prefers-reduced-motion:reduce){.backtest-select-shell{transition:none;}}
 
 /* Backtest dashboard: scoped to the research workspace; preserve data and status contracts. */
 .backtest-workspace {grid-template-columns:minmax(260px,320px) minmax(0,1fr);align-items:start;}
 .bt-strategy-context.strategy-selected{background:var(--surface);border:0;border-radius:0;padding:10px 0 0;margin:12px 0 0;border-top:1px solid var(--border);}
-.bt-strategy-context.strategy-selected p{font-size:12px;min-height:0;margin:5px 0 8px;}
+.bt-strategy-context.strategy-selected p,.backtest-parameter-workspace .bt-param-note{font-family:inherit;font-size:12px;font-weight:400;line-height:1.65;color:var(--muted);letter-spacing:normal;}
+.bt-strategy-context.strategy-selected p{min-height:0;margin:5px 0 8px;}
 .bt-results-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
 .bt-results-heading h2{margin:0;}
 .bt-research-tag{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border);padding:4px 7px;border-radius:4px;font-size:11px;color:var(--muted);}
@@ -585,3 +586,22 @@ html[data-theme=dark] .bt-monthly .bt-heat-negative{color:#f08e85;}
   .screener-strategy-tools .strategy-context-body{padding:8px}
   .screener-page-top>.history-page-actions{margin-left:0}
 }
+
+/* Parameter form typography: keep dense research notes distinct from editable values. */
+.backtest-parameter-workspace {min-width:0;font-size:13px;line-height:1.55;}
+.backtest-parameter-workspace h3 {font-size:14px;line-height:1.5;font-weight:650;color:var(--ink);}
+.backtest-parameter-workspace label {min-width:0;font-size:13px;font-weight:500;line-height:1.5;color:var(--ink);}
+.backtest-parameter-workspace input:not([type="checkbox"]),.backtest-parameter-workspace .backtest-select-shell select {font-family:inherit;font-size:14px;font-weight:400;line-height:1.4;font-variant-numeric:tabular-nums;min-width:0;color:var(--ink);}
+.backtest-parameter-workspace .backtest-select-shell {background:var(--surface);}
+.backtest-parameter-workspace .bt-param-checkbox {flex-direction:row;align-items:center;gap:8px;min-height:30px;cursor:pointer;}
+.backtest-parameter-workspace .bt-param-checkbox input[type="checkbox"] {appearance:auto;width:16px;height:16px;flex:0 0 16px;margin:0;padding:0;accent-color:var(--accent);}
+.backtest-parameter-workspace .bt-param-note,.backtest-parameter-workspace .bt-param-status {margin:0;overflow-wrap:anywhere;}
+.backtest-parameter-workspace .bt-param-status {font-size:12px;line-height:1.65;color:var(--muted);}
+.backtest-parameter-workspace .bt-param-status:empty {display:none;}
+.backtest-parameter-workspace .filter-button {font-size:13px;font-weight:600;min-height:38px;}
+.backtest-parameter-workspace .bt-param-history-heading {margin-top:6px;padding-top:12px;border-top:1px solid var(--border);}
+.backtest-parameter-workspace .bt-param-job {min-width:0;padding:10px 0;border-bottom:1px solid var(--border);font-size:12px;line-height:1.65;overflow-wrap:anywhere;}
+.backtest-parameter-workspace .bt-param-job-header {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;}
+.backtest-parameter-workspace .bt-param-job-header strong {font-size:13px;font-weight:600;color:var(--ink);}
+.backtest-parameter-workspace .bt-param-job-header time {font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;}
+.backtest-parameter-workspace .bt-param-job p {margin:4px 0;color:var(--muted);}

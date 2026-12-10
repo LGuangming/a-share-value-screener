@@ -30,7 +30,7 @@ export default async function BacktestPage({searchParams}:{searchParams:Promise<
       <div className="eyebrow">STRATEGY BACKTESTS</div>
       <h1>策略回测</h1>
       <p className="page-lead">{parameterEnabled?"查看历史研究回测及自定义回测结果。":"查看历史研究回测结果；自定义回测暂未开放。"}</p>
-    </div><span className="date-tag"><Beaker size={16}/> {oosView||result?"研究版 · 未认证":"结果待发布"}</span></div>
+    </div>{!(oosView||result)&&<span className="date-tag"><Beaker size={16}/> 结果待发布</span>}</div>
     <div className="detail-grid backtest-workspace">
       <BacktestStrategyPanel initialId={active.id} researchAvailable={!!result} parameterEnabled={parameterEnabled} fundamentalEnabled={fundamentalQueueEnabled()} oosView={oosView} oosEnabled={oosEnabled}/>
       <section className="panel backtest-results-panel" key={active.id}>

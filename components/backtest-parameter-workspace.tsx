@@ -40,10 +40,10 @@ export default function BacktestParameterWorkspace({strategyId,oosMode=false}:{s
     }catch(e){setNotice(e instanceof Error?e.message:"任务提交失败");}
     finally{setBusy(false);}
   }
-  return <div className="backtest-config">
-    <h3>{oosMode?"自定义样本外日期 · 冻结参数":"自定义组合参数 · 研究版"}</h3>
-    {oosMode?<p>仅支持2026-01-05至2026-11-27，区间至少20个交易日。固定10万元、120日、15只、100%仓位上限、不设止损；独立建仓，复权价格代理，未认证。</p>:<p>回测区间为2020年7月至2025年12月，使用既定信号及历史交易费用假设。{netnet?"Net-Net支持自定义历史起止日期。":"当前策略使用固定历史区间。"}暂不支持修改信号阈值或费用。仓位限制适用于买入时，不是强制再平衡上限。{fundamental?"基本面信号固定每20个交易日生成，持仓周期独立。退市现金选择权仅采用已记录的研究假设。":""}</p>}
-    {netnet&&<>{!oosMode&&<label><span><input type="checkbox" checked={customDates} onChange={e=>setCustomDates(e.target.checked)}/> 自定义历史日期</span></label>}{customDates&&<><label>开始日期<input type="date" min={oosMode?"2026-01-05":"2020-07-01"} max={endDate} value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>结束日期<input type="date" min={startDate} max={oosMode?"2026-11-27":"2025-12-31"} value={endDate} onChange={e=>setEndDate(e.target.value)}/></label><p>区间至少20个交易日，按所选起点独立建仓，沿用历史信号生成日历。</p></>}</>}
+  return <div className="backtest-config backtest-parameter-workspace">
+    <h3>{oosMode?"自定义样本外日期 · 冻结参数":"自定义组合参数"}</h3>
+    {oosMode?<p className="bt-param-note">仅支持2026-01-05至2026-11-27，区间至少20个交易日。固定10万元、120日、15只、100%仓位上限、不设止损；独立建仓，采用复权价格代理。</p>:<p className="bt-param-note">回测区间为2020年7月至2025年12月，使用既定信号及历史交易费用假设。{netnet?"Net-Net支持自定义历史起止日期。":"当前策略使用固定历史区间。"}暂不支持修改信号阈值或费用。仓位限制适用于买入时，不是强制再平衡上限。{fundamental?"基本面信号固定每20个交易日生成，持仓周期独立。退市现金选择权仅采用已记录的研究假设。":""}</p>}
+    {netnet&&<>{!oosMode&&<label className="bt-param-checkbox"><input type="checkbox" checked={customDates} onChange={e=>setCustomDates(e.target.checked)}/><span>自定义历史日期</span></label>}{customDates&&<><label>开始日期<input type="date" min={oosMode?"2026-01-05":"2020-07-01"} max={endDate} value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>结束日期<input type="date" min={startDate} max={oosMode?"2026-11-27":"2025-12-31"} value={endDate} onChange={e=>setEndDate(e.target.value)}/></label><p className="bt-param-note">区间至少20个交易日，按所选起点独立建仓，沿用历史信号生成日历。</p></>}</>}
     {!oosMode&&<><label>初始资金（元）<input type="number" min="10000" max="10000000" step="1" value={cash} onChange={e=>setCash(e.target.value)}/></label>
     <label>持仓周期（交易日）<input type="number" min="5" max={netnet?250:20} step="1" value={holding} onChange={e=>setHolding(e.target.value)}/></label>
     <label>最大持仓数<input type="number" min="1" max={netnet?20:10} step="1" value={positions} onChange={e=>setPositions(e.target.value)}/></label>
@@ -52,14 +52,14 @@ export default function BacktestParameterWorkspace({strategyId,oosMode=false}:{s
     {reversal&&<label>最低信号数量<span className="backtest-select-shell"><select value={density} onChange={e=>setDensity(e.target.value)}><option value="none">不限制</option>{[5,10,15,20].map(n=><option key={n} value={n}>{n}只</option>)}</select><ChevronDown className="backtest-select-chevron" size={15} aria-hidden="true"/></span></label>}
     </>}
     <button type="button" className="filter-button" disabled={!params||busy||!loaded||!!error} onClick={submit}>{busy?"提交中…":"运行回测"}</button>
-    <p role="status">{notice}</p>
-    <h3>历史任务（当前策略）</h3>
+    <p className="bt-param-status" role="status">{notice}</p>
+    <h3 className="bt-param-history-heading">历史任务（当前策略）</h3>
     <button type="button" className="tool-button" onClick={()=>void refresh()}>刷新任务</button>
-    {error&&<p role="alert">{error}</p>}
-    {!loaded&&!error&&<p>正在读取任务…</p>}
-    {loaded&&!jobs.some(j=>j.parameters.strategy_id===strategyId&&isOosDate(j.parameters)===oosMode)&&<p>暂无历史任务</p>}
-    {jobs.filter(j=>j.parameters.strategy_id===strategyId&&isOosDate(j.parameters)===oosMode).map(j=><div key={j.job_id} style={{padding:"10px 0",borderBottom:"1px solid var(--border)"}}>
-      <strong>{labels[j.state]}</strong> · {j.submitted_at.slice(0,16).replace("T"," ")} UTC
+    {error&&<p className="bt-param-status" role="alert">{error}</p>}
+    {!loaded&&!error&&<p className="bt-param-note">正在读取任务…</p>}
+    {loaded&&!jobs.some(j=>j.parameters.strategy_id===strategyId&&isOosDate(j.parameters)===oosMode)&&<p className="bt-param-note">暂无历史任务</p>}
+    {jobs.filter(j=>j.parameters.strategy_id===strategyId&&isOosDate(j.parameters)===oosMode).map(j=><div key={j.job_id} className="bt-param-job">
+      <div className="bt-param-job-header"><strong>{labels[j.state]}</strong><time dateTime={j.submitted_at}>{j.submitted_at.slice(0,16).replace("T"," ")} UTC</time></div>
       {j.parameters.start_date&&<p>{j.parameters.start_date} — {j.parameters.end_date}</p>}
       <p>资金 {j.parameters.initial_cash.toLocaleString("zh-CN")} 元 · {j.parameters.holding_sessions}日 · {j.parameters.max_positions}只 · {j.parameters.exposure_cap_percent}%仓位 · 止损 {j.parameters.stop_loss_percent===null?"关闭":j.parameters.stop_loss_percent+"%"}{reversal?" · 信号 "+(j.parameters.min_reversal_signals??"不限"):""}</p>
       {j.state==="completed"&&<Link className="inline-link" href={"/backtest?strategy="+encodeURIComponent(strategyId)+"&job="+encodeURIComponent(j.job_id)+(oosMode?"&period=oos":"")}>查看本次回测结果</Link>}
