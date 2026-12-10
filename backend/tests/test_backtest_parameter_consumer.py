@@ -117,3 +117,34 @@ class ConsumerTests(unittest.TestCase):
         self.assertIn("--netnet-date-engine "+str(installer.DEST/"engine"),cmd)
         self.assertIn("ReadOnlyPaths="+str(installer.DEST),unit.splitlines())
         self.assertEqual(installer.REV,m.NETNET_DATE_REVISION)
+
+    def test_v5_oos_frozen_contract_and_legacy(self):
+        p=dict(self.p,strategy_id="netnet_v1",holding_sessions=120,max_positions=15,exposure_cap_percent=100,min_reversal_signals=None,start_date="2026-04-01",end_date="2026-09-30")
+        self.assertEqual(m.validate(p),p)
+        self.assertEqual(m.engine_identity(p),(m.NETNET_OOS_PROFILE,m.NETNET_OOS_REVISION))
+        self.assertEqual(m.arguments(p),["run","2026-04-01","2026-09-30"])
+        self.assertEqual(m.job_id(p),"9a8a421d27effe4f9f72b06e1d892defabcc904bb3af08204ea601cd04149408")
+        h=dict(p,start_date="2024-01-01",end_date="2024-12-31")
+        self.assertEqual(m.job_id(h),"4743ca562c189be4a9f174c48fa303a6c5846ce960a8df0b52134d3a03a54c7c")
+        for change in (dict(initial_cash=200000),dict(holding_sessions=119),dict(max_positions=14),dict(stop_loss_percent=5),dict(exposure_cap_percent=80),dict(start_date="2025-12-01"),dict(end_date="2026-11-30"),dict(start_date="2026-02-30"),dict(strategy_id="quality_momentum_v0")):
+            with self.assertRaises(ValueError):m.validate(dict(p,**change))
+
+    def test_v5_installer_unit(self):
+        import subprocess,sys
+        file=path.parent/"upgrade-backtest-netnet-oos-v5.py"
+        compile(file.read_text(),file.name,"exec")
+        subprocess.run([sys.executable,"-I","-B",str(file),"--help"],check=True,capture_output=True)
+        spec=importlib.util.spec_from_file_location("oos_installer",file)
+        i=importlib.util.module_from_spec(spec)
+        old=sys.dont_write_bytecode
+        try:
+            sys.dont_write_bytecode=True
+            spec.loader.exec_module(i)
+        finally:sys.dont_write_bytecode=old
+        cmds=[x for x in i.UNIT.splitlines() if x.startswith("ExecStart=") and x!="ExecStart="]
+        self.assertEqual(len(cmds),1)
+        for arg in ("--engine","--fundamental-engine","--netnet-long-engine","--netnet-date-engine","--netnet-oos-engine"):
+            self.assertEqual(cmds[0].split().count(arg),1)
+        self.assertIn(str(i.DEST/"consumer/backtest-parameter-consumer.py"),cmds[0])
+        self.assertEqual(i.REV,m.NETNET_OOS_REVISION)
+        self.assertIn("ReadOnlyPaths="+str(i.DEST),i.UNIT.splitlines())

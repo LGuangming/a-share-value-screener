@@ -3,7 +3,7 @@ import {createHash} from "node:crypto";
 import {constants} from "node:fs";
 import {open,realpath,readdir,mkdir,rmdir,link,unlink} from "node:fs/promises";
 import {join,isAbsolute} from "node:path";
-import {engineIdentity,isFundamentalStrategy,PARAMETER_SCHEMA,validateParameterRequest,workerArguments,type ParameterRequest} from "./backtest-parameter-contract";
+import {engineIdentity,isFundamentalStrategy,isOosDate,NETNET_OOS_ENGINE_REVISION,PARAMETER_SCHEMA,validateParameterRequest,workerArguments,type ParameterRequest} from "./backtest-parameter-contract";
 const MAX_REQUEST=4096,MAX_HISTORY=100,MAX_PENDING=2;
 const ID=/^[a-f0-9]{64}$/;
 export type RequestRecord={schema:string;profile:string;engine_revision:string;job_id:string;parameters:ParameterRequest;args:string[];submitted_at:string;formal_backtest_ready:false};
@@ -12,6 +12,17 @@ export class QueueError extends Error{constructor(public code:string){super(code
 function fail(code:string):never{throw new QueueError(code);}
 export function queueEnabled():boolean{return process.env.BACKTEST_PARAMETER_QUEUE_ENABLED==="1"&&!!process.env.BACKTEST_PARAMETER_QUEUE_ROOT;}
 export function fundamentalQueueEnabled(){return queueEnabled()&&process.env.BACKTEST_FUNDAMENTAL_QUEUE_ENABLED==="1";}
+// Read-only results mount; installed worker readiness is fail-closed.
+export async function oosQueueEnabled():Promise<boolean>{
+  if(!fundamentalQueueEnabled())return false;
+  try{
+    const root=process.env.BACKTEST_PARAMETER_QUEUE_ROOT!;
+    const results=join(root,"results");
+    if(!isAbsolute(root)||await realpath(results)!==results)return false;
+    const marker=await readBounded(join(results,"oos-v5-ready.json"));
+    return marker.schema==="ashare-oos-worker-ready-v1"&&marker.engine_revision===NETNET_OOS_ENGINE_REVISION;
+  }catch{return false;}
+}
 async function dirs(){
   if(!queueEnabled())fail("QUEUE_DISABLED");
   const root=process.env.BACKTEST_PARAMETER_QUEUE_ROOT!;
@@ -62,6 +73,7 @@ export async function getJob(id:string){
 export async function submitJob(input:unknown){
   const p=validateParameterRequest(input),id=jobId(p),{requests,statuses}=await dirs();
   if(isFundamentalStrategy(p.strategy_id)&&!fundamentalQueueEnabled())fail("QUEUE_DISABLED");
+  if(isOosDate(p)&&!await oosQueueEnabled())fail("OOS_QUEUE_DISABLED");
   const guard=join(requests,".admission-lock");
   try{await mkdir(guard,{mode:0o700});}catch(e){if((e as NodeJS.ErrnoException).code==="EEXIST")fail("QUEUE_BUSY");throw e;}
   try{
