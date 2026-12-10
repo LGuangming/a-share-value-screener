@@ -14,7 +14,7 @@ def need(ok,msg):
 def read(p):return json.loads(p.read_text())
 def main():
     p=Path("/var/lib/ashare-generic-research-work/issue-6915639679/output/full-dividend-reconciliation.json")
-    h="5caaff5963570ca1c99d9544e4d5c63dff32771ef07d9059ff9ef1b303"
+    h="5caaff5963570ca1c99d9544e4d5c63dff31d6ff32771ef07d9059ff9ef1b303"
     need(sha256(p)==h,"reconciliation identity");d=read(p)
     need(len(d["events"])==2901 and len(d["raw_receipts"])==223 and d["gross_only"] is True,"scope")
     root=Path(os.environ["ASHARE_RESEARCH_INPUT"])/"oos-2026-dividend-223-v1"
@@ -75,4 +75,11 @@ def main():
       "formal_backtest_ready":False,"residual_events":156,"prior_residuals_reconciled":68,"blocked_reason_terms":reason_breakdown,"gap_classes":dict(gap_classes),"review_targets_sha256":sha256(target_path),"classification":dict(counts),
       "terms_classes":dict(classes),"null_fields":dict(nulls),"conditional_assumptions":conditional,
       "blocked_events":blocked,"detail_sha256":sha256(out),"released_events":0,"api_requests":0})
-if __name__=="__main__":main()
+if __name__=="__main__":
+    try:main()
+    except Exception as e:
+        import traceback,re
+        traceback.print_exc()
+        frame=traceback.extract_tb(e.__traceback__)[-1]
+        reason=re.sub("[^A-Z0-9_]","_",str(e).upper())[:72] if type(e) is ValueError and re.fullmatch("[A-Za-z0-9 _-]{1,72}",str(e)) else "CHECK_LOCAL_LOG"
+        write_new(OUT/"report.json",{"status":"OOS_RESIDUAL_AUDIT_BLOCKED","formal_backtest_ready":False,"exception":type(e).__name__.upper(),"source_line":frame.lineno,"reason":reason,"released_events":0,"api_requests":0})
