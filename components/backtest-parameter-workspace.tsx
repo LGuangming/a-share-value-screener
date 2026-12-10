@@ -13,7 +13,7 @@ export default function BacktestParameterWorkspace({strategyId,oosMode=false}:{s
   const [customDates,setCustomDates]=useState(oosMode),[startDate,setStartDate]=useState(oosMode?"2026-01-05":"2020-07-01"),[endDate,setEndDate]=useState(oosMode?"2026-11-27":"2025-12-31");
   const [jobs,setJobs]=useState<Job[]>([]),[error,setError]=useState(""),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[notice,setNotice]=useState("");
   let params:ParameterRequest|null=null;
-  try{params=validateParameterRequest({strategy_id:strategyId,initial_cash:Number(cash),holding_sessions:Number(holding),max_positions:Number(positions),exposure_cap_percent:Number(cap),stop_loss_percent:stop==="none"?null:Number(stop),min_reversal_signals:!reversal||density==="none"?null:Number(density),...(netnet&&customDates?{start_date:startDate,end_date:endDate}:{})});}catch{}
+  try{params=validateParameterRequest({strategy_id:strategyId,initial_cash:Number(cash),holding_sessions:Number(holding),max_positions:Number(positions),exposure_cap_percent:Number(cap),stop_loss_percent:stop==="none"?null:Number(stop),min_reversal_signals:!reversal||density==="none"?null:Number(density),...(netnet&&customDates?{start_date:startDate,end_date:endDate}:{})});if(isOosDate(params)!==oosMode)params=null;}catch{}
   const refresh=useCallback(async(signal?:AbortSignal)=>{
     try{
       const res=await fetch(api,{cache:"no-store",signal});
@@ -58,7 +58,7 @@ export default function BacktestParameterWorkspace({strategyId,oosMode=false}:{s
     {error&&<p role="alert">{error}</p>}
     {!loaded&&!error&&<p>正在读取任务…</p>}
     {loaded&&!jobs.some(j=>j.parameters.strategy_id===strategyId&&isOosDate(j.parameters)===oosMode)&&<p>暂无历史任务</p>}
-    {jobs.filter(j=>j.parameters.strategy_id===strategyId).map(j=><div key={j.job_id} style={{padding:"10px 0",borderBottom:"1px solid var(--border)"}}>
+    {jobs.filter(j=>j.parameters.strategy_id===strategyId&&isOosDate(j.parameters)===oosMode).map(j=><div key={j.job_id} style={{padding:"10px 0",borderBottom:"1px solid var(--border)"}}>
       <strong>{labels[j.state]}</strong> · {j.submitted_at.slice(0,16).replace("T"," ")} UTC
       {j.parameters.start_date&&<p>{j.parameters.start_date} — {j.parameters.end_date}</p>}
       <p>资金 {j.parameters.initial_cash.toLocaleString("zh-CN")} 元 · {j.parameters.holding_sessions}日 · {j.parameters.max_positions}只 · {j.parameters.exposure_cap_percent}%仓位 · 止损 {j.parameters.stop_loss_percent===null?"关闭":j.parameters.stop_loss_percent+"%"}{reversal?" · 信号 "+(j.parameters.min_reversal_signals??"不限"):""}</p>
