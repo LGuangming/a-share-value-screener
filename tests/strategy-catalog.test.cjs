@@ -104,3 +104,13 @@ test("backtest parameter typography isolates native checkbox from full-width inp
   assert.match(css,/\.backtest-parameter-workspace input:not\(\[type="checkbox"\]\),\.backtest-parameter-workspace \.backtest-select-shell select\s*\{[^}]*font-size:14px/);
   assert.match(css,/\.backtest-parameter-workspace \.backtest-select-shell\s*\{background:var\(--surface\)/);
 });
+
+test("parameter explanations share the strategy introduction typography; no repeated version badges",()=>{
+  const css=file("app/theme-orange.css");
+  assert.match(css,/\.bt-strategy-context\.strategy-selected p,\.backtest-parameter-workspace \.bt-param-note\{[^}]*font-size:12px;[^}]*font-weight:400;[^}]*line-height:1\.65;[^}]*color:var\(--muted\)/);
+  for(const name of ["app/backtest/page.tsx","components/backtest-parameter-workspace.tsx","components/backtest-strategy-panel.tsx","components/backtest-research-results.tsx","components/backtest-oos-results.tsx","components/backtest-oos-date-results.tsx"]){
+    assert.doesNotMatch(file(name),/研究版|未认证|未正式认证/);
+  }
+  assert.match(file("components/backtest-research-results.tsx"),/正式回测认证尚未完成/);
+  assert.match(file("components/backtest-oos-date-results.tsx"),/复权价格代理，非正式现金流水/);
+});
