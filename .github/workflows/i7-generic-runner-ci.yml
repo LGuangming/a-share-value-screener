@@ -50,6 +50,8 @@ jobs:
           python -m py_compile ops/research/prepare-bt05-oos-namechange-annual-windows.py
           python -m py_compile ops/vps-control/collect-oos-2026-namechange-annual.py
           python -m py_compile ops/research/run-bt05-oos-dividend-handoff-gate.py
+          python -m py_compile ops/vps-control/handoff-oos-2026-dividend.py
+          PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_oos_dividend_handoff.py
           python -m compileall -q backend/value_screener
           PYTHONPATH=backend python -m unittest discover -s backend/tests -p test_bt05_rights_stress.py
 
