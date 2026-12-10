@@ -66,7 +66,7 @@ export default function StrategyMethodology({strategy,technicalReady=false,quali
       <span className="hero-label">{guide.tag}</span>
       <h2>{guide.title}</h2><p>{guide.subtitle}</p>
     </div><div className="hero-formula"><Scale size={24}/>
-      <strong>{strategy.status==="live"?"已运行每日筛选":strategy.id==="quality_momentum_v0"?qualityReady?"每日筛选运行中":"每日筛选待更新":isTechnicalId(strategy.id)?technicalReady?"每日筛选运行中":"每日筛选待更新":"研究规则，尚未正式认证"}</strong>
+      <strong>{strategy.status==="live"?"已运行每日筛选":strategy.id==="quality_momentum_v0"?qualityReady?"每日筛选运行中":"每日筛选待更新":isTechnicalId(strategy.id)?technicalReady?"每日筛选运行中":"每日筛选待更新":"策略规则已发布"}</strong>
       <small>策略版本：{strategy.version}</small>
     </div></div>
     <section className="panel">
