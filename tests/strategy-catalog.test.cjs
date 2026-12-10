@@ -78,3 +78,18 @@ test("Net-Net historical dates execute the actual web validator and match the VP
   assert.equal(v.validHistoricalDate("2024-02-29"),true);
   for(const bad of [{...legacy,start_date:"2024-01-01"},{...p,start_date:"2024-02-30"},{...p,start_date:"2025-01-01"},{...p,end_date:"2026-01-01"},{...p,strategy_id:"quality_momentum_v0"}])assert.throws(()=>v.validateParameterRequest(bad));
 });
+
+test("V5 OOS browser contract matches actual VPS job and rejects parameter changes and cross-year intervals",()=>{
+  const ts=require("typescript"),crypto=require("node:crypto"),mod={exports:{}};
+  new Function("exports",ts.transpileModule(file("lib/backtest-parameter-contract.ts"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(mod.exports);
+  const v=mod.exports;
+  const p={strategy_id:"netnet_v1",initial_cash:100000,holding_sessions:120,max_positions:15,exposure_cap_percent:100,stop_loss_percent:null,min_reversal_signals:null,start_date:"2026-04-01",end_date:"2026-09-30"};
+  const valid=v.validateParameterRequest(p),engine=v.engineIdentity(p.strategy_id,valid);
+  assert.deepEqual(valid,p);
+  assert.equal(crypto.createHash("sha256").update(JSON.stringify([v.PARAMETER_SCHEMA,engine.profile,engine.engine_revision,valid])).digest("hex"),"9a8a421d27effe4f9f72b06e1d892defabcc904bb3af08204ea601cd04149408");
+  assert.deepEqual(v.workerArguments(valid),["run","2026-04-01","2026-09-30"]);
+  for(const change of [{initial_cash:200000},{holding_sessions:119},{max_positions:14},{exposure_cap_percent:80},{stop_loss_percent:5},{start_date:"2025-12-01"},{end_date:"2026-11-30"},{start_date:"2026-02-30"},{strategy_id:"quality_momentum_v0"}])assert.throws(()=>v.validateParameterRequest({...p,...change}));
+  assert.match(file("lib/backtest-parameter-queue.ts"),/if\(isOosDate\(p\)&&!await oosQueueEnabled\(\)\)fail\("OOS_QUEUE_DISABLED"\)/);
+  assert.match(file("app/backtest/page.tsx"),/readOosDateResult\(selectedJob\)/);
+  assert.match(file("components/backtest-parameter-workspace.tsx"),/isOosDate\(j.parameters\)===oosMode/);
+});
